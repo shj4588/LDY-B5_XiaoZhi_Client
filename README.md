@@ -318,3 +318,15 @@ WJ="${JDK17_BIN:-默认路径}"
 | <img src="qq_group_qrcode.jpg" width="240"/> | <img src="reward_qrcode.png" width="240"/> |
 
 </div>
+
+---
+
+## 十、开源许可
+
+本项目代码采用 [PolyForm Noncommercial License 1.0.0](LICENSE) 授权（与 [Phicomm_R1_XiaoZhi_Client](https://github.com/shj4588/Phicomm_R1_XiaoZhi_Client) 一致）：
+
+- **仅限非商业用途**：个人学习、研究、爱好折腾都可以随便用、随便改；
+- **禁止商业使用**：不得将本项目或其衍生作品用于任何商业目的（卖设备预装、收费服务、商业引流等）；
+- 保留版权与许可声明再分发即可。
+
+> 随发布包附带的桌宠示例素材另有各自授权：大肥鱼（dsh-pet）为 **CC BY-NC-SA 4.0**、香企鹅（oc-claw）与 AI 桌宠（aboutme-pets）遵循其原始项目声明，均不含商业授权，使用时请保留出处。
