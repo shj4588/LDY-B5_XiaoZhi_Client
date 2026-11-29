@@ -10,7 +10,7 @@
 
 - 安装包：`LDY-B5_XiaoZhi_Client_V1.0.2.apk`（`versionName=V1.0.2`，`versionCode=72`）。
 - 系统要求：APK `minSdk=21` / `targetSdk=22`、`armeabi-v7a` 32 位；**实测开发设备为 LDY-B5（MT8167 / Android 8.1.0 / API 27）**。原厂四麦 HAL、MTK 背光节点、桌面与系统设置均按该机适配，其它设备不保证可用。
-- 权限：`RECORD_AUDIO`、`INTERNET`、`SYSTEM_ALERT_WINDOW`（灵动岛悬浮窗）、`RECEIVE_BOOT_COMPLETED`（开机自启）等；**Root 不是必需**，但不开 Root 会失去部分功能，见第四章。
+- 权限：`RECORD_AUDIO`、`INTERNET`、`SYSTEM_ALERT_WINDOW`（灵动岛悬浮窗）、`RECEIVE_BOOT_COMPLETED`（开机自启）等；**Root 不是必需**，但不开 Root 会失去部分功能，见第五章。
 
 - **仿系统音量条**：固件本身砍掉了系统音量面板，本客户端在小智界面内/外按音量键都会弹出左侧仿系统音量竖条（含静音红斜杠），约 1.5s 后淡出。要让「已经是静音再按减键」也弹条，需在系统「设置 → 无障碍」里开启本应用的「小智音量条」服务；未开启时退回广播方案，仅音量真正变化时才弹条。
 - 首次启动后在小智设置里可改唤醒词、灵敏度、服务器地址；设置页标题右侧显示当前 APK 的版本号，页面底部是项目地址（可点击打开）。
@@ -199,7 +199,28 @@ TTS 播放侧另有一条抗抖动链路：软件起播水位 **600 ms**（`0.3.
 
 ---
 
-## 四、Root 权限的作用范围
+## 四、接入自建媒体服务器（MyXiaoZhi_MediaServer）
+
+可选功能。在设置页填「媒体服务器地址」（如 `http://192.168.2.189:8100`）即可接入自建的 **MyXiaoZhi_MediaServer**（V1.7.56+）；留空则相关能力静默回退本地，本地电台始终可用（`radio.json`）。
+
+接入后客户端获得（`MediaServer.java` 接入层）：
+
+| 能力 | 服务端接口 | 说明 |
+|---|---|---|
+| 音乐搜索 / 点歌 | `GET /api/search?q=` | 全源聚合搜索（30 条），拿原始 mp3/m4a 直链喂 ExoPlayer |
+| 有声书点播 / 换集 / 章节分页 | `GET /api/ab/pick?q=&ep=`、`/api/ab/episodes` | 顶层带续播偏移，章节按 200 集/页分页 |
+| 逐行歌词 | `GET /api/lyric?rid=&source=` | 服务端代理洛雪源，播放页逐行歌词 |
+| 播放历史 / 续播 | `POST /v1/pos`、`GET /v1/resume?q=&dev=` | 每 15s 上报进度与播放记录；续播偏移服务端已回退 10s；「接着听」跨设备共享同一份历史 |
+
+实现要点：
+
+- **设备身份**：`devId` 取真实 WiFi MAC（`/sys/class/net/wlan0/address`，12 位大写 hex），`devName=LDY-B5`；升级前旧版占位 MAC（`020000000000`）的播放进度也能兜底续上。
+- **直链不被转码**：客户端故意不走 `/ap/` 前缀、不带 `dev=ap` / `fmt` 参数 —— 那是服务端给 ESP32 的 8bit PCM 转码通道，屏幕端要原始音频直流。
+- **语音入口**：MCP `self_media_*` 系列工具（搜歌/播放/暂停/上下曲/进度/定点跳转/歌词/本地媒体/指定集数听书）背后都走这一层；媒体让路开关同样覆盖媒体服务器的歌/有声书/电台。
+
+---
+
+## 五、Root 权限的作用范围
 
 ### 4.1 开关
 
@@ -235,7 +256,7 @@ TTS 播放侧另有一条抗抖动链路：软件起播水位 **600 ms**（`0.3.
 
 ---
 
-## 五、构建
+## 六、构建
 
 Windows 纯本地构建（无需 WSL / Gradle）：`build-win.sh` 依次做 `aapt2 compile+link` → `javac`(JDK17, source/target 8) → `D8` → Python 合入 `classes.dex` 与 `jniLibs/*.so` → `jarsigner` 签名。工具链在 `build/wintools/`。
 
@@ -247,13 +268,13 @@ bash build-win.sh V1.0.2
 
 ---
 
-## 六、说明
+## 七、说明
 
 本项目是在 LDY-B5（中国移动和家小荷 / 携住酒店定制款）原厂能力基础上的二次开发客户端，涉及云知声 Uni4mic 四麦 HAL、中国移动 Jarvis 云、携住客控组件、酷我车机版、MyTV 电视直播等第三方组件；它们的版权归各自所有者。本仓库不包含这些第三方 APK 或私有数据库，仅通过系统接口 / 本地 HTTP / intent 与之交互。
 
 ---
 
-## 七、从源码构建
+## 八、从源码构建
 
 本仓库的 `ldyb5-client/` 子目录就是完整的可构建源码（与发布版同源，`versionCode=72`），已自带构建工具链，**无需 WSL / Gradle / Android Studio**。这份源码已实测可独立重建出与根目录 `LDY-B5_XiaoZhi_Client_V1.0.2.apk` 完全一致的安装包（校验字节数一致）。
 
@@ -288,7 +309,7 @@ WJ="${JDK17_BIN:-默认路径}"
 
 ---
 
-## 八、交流群与赞赏
+## 九、交流群与赞赏
 
 <div align="center">
 
