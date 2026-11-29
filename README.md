@@ -1,6 +1,6 @@
 # LDY-B5 小智客户端
 
-**V1.0.2 正式版** · 项目地址：<https://github.com/shj4588/LDY-B5_XiaoZhi_Client>
+**V1.0.2-R2 修订版** · 项目地址：<https://github.com/shj4588/LDY-B5_XiaoZhi_Client>
 
 给 **中国移动「和家小荷」LDY-B5 带屏智能音箱**（携住酒店定制 flavor，MT8167 / Android 8.1.0 / API 27）用的「小智」语音客户端，包名 `cn.workbuddy.ldyb5app`。在原厂云知声四麦硬件通路上实现本地唤醒、WebSocket 语音对话、TTS 播放，并通过 MCP 让小智控制设备上的音乐、电视直播、屏幕与系统设置。
 
@@ -8,12 +8,18 @@
 
 ## 一、安装与版本说明
 
-- 安装包：`LDY-B5_XiaoZhi_Client_V1.0.2.apk`（`versionName=V1.0.2`，`versionCode=72`）。
+- 安装包：`LDY-B5_XiaoZhi_Client_V1.0.2-R2.apk`（`versionName=V1.0.2-R2`，`versionCode=73`）。R2 是 V1.0.2 的修订版，可直接覆盖安装。
 - 系统要求：APK `minSdk=21` / `targetSdk=22`、`armeabi-v7a` 32 位；**实测开发设备为 LDY-B5（MT8167 / Android 8.1.0 / API 27）**。原厂四麦 HAL、MTK 背光节点、桌面与系统设置均按该机适配，其它设备不保证可用。
 - 权限：`RECORD_AUDIO`、`INTERNET`、`SYSTEM_ALERT_WINDOW`（灵动岛悬浮窗）、`RECEIVE_BOOT_COMPLETED`（开机自启）等；**Root 不是必需**，但不开 Root 会失去部分功能，见第五章。
 
 - **仿系统音量条**：固件本身砍掉了系统音量面板，本客户端在小智界面内/外按音量键都会弹出左侧仿系统音量竖条（含静音红斜杠），约 1.5s 后淡出。要让「已经是静音再按减键」也弹条，需在系统「设置 → 无障碍」里开启本应用的「小智音量条」服务；未开启时退回广播方案，仅音量真正变化时才弹条。
 - 首次启动后在小智设置里可改唤醒词、灵敏度、服务器地址；设置页标题右侧显示当前 APK 的版本号，页面底部是项目地址（可点击打开）。
+
+### V1.0.2-R2 修订内容（相对 V1.0.2）
+
+- **新增「媒体库」总开关**：设置页 →「媒体服务器」区块第一项。开启后点歌/听歌/有声书一律走自建媒体服务器，客户端在 MCP 工具描述里下禁令，让云端 LLM 不再调用公共小智服务端那个恒败的内置 `search_music`；关闭则所有 `self_media_*` 工具不注册，点歌交还云端。开关默认关，需手动开启（下次唤醒生效）。
+- **点歌工具描述增强**（参考 R1 客户端）：`self_media_search` 明确「点名直接调、别先试探说找不到」「指定歌手没歌名→query 传歌手名连播一串」「歌手+歌名整句原样传避免挑到翻唱版」「电台不是歌走 kind=radio」。实测公共服务端内置插件不再截胡，一句话直达媒体服务器。
+- 修复 `searchSongs` 搜索耗时/结果日志，便于排查。
 
 ### V1.0.2 更新内容（相对 V1.0.1）
 
@@ -44,12 +50,12 @@
 
 ### 版本号与构建
 
-自 V1.0.2 起，主线源码的 `AndroidManifest.xml` 直接携带正式版版本号（`versionName=V1.0.2` / `versionCode=72`），设置页标题右侧显示的就是 APK 自身的真实 `versionName`（不写死在代码里）。
+自 V1.0.2 起，主线源码的 `AndroidManifest.xml` 直接携带正式版版本号（当前为 `versionName=V1.0.2-R2` / `versionCode=73`），设置页标题右侧显示的就是 APK 自身的真实 `versionName`（不写死在代码里）。
 
 构建方式（项目根目录）：
 
 ```bash
-bash build-win.sh V1.0.2          # 正式版：直接用 manifest 里的 V1.0.2
+bash build-win.sh V1.0.2-R2       # 正式版：直接用 manifest 里的 V1.0.2-R2
 bash build-win.sh dev-xxx 0.9.9-ldyb5   # 内测版：第 2 个参数覆盖 versionName（第 3 个参数可另指定 versionCode）
 ```
 
@@ -276,7 +282,7 @@ bash build-win.sh V1.0.2
 
 ## 八、从源码构建
 
-本仓库的 `ldyb5-client/` 子目录就是完整的可构建源码（与发布版同源，`versionCode=72`），已自带构建工具链，**无需 WSL / Gradle / Android Studio**。这份源码已实测可独立重建出与根目录 `LDY-B5_XiaoZhi_Client_V1.0.2.apk` 完全一致的安装包（校验字节数一致）。
+本仓库的 `ldyb5-client/` 子目录就是完整的可构建源码（与发布版同源，`versionCode=73`），已自带构建工具链，**无需 WSL / Gradle / Android Studio**。这份源码已实测可独立重建出与根目录 `LDY-B5_XiaoZhi_Client_V1.0.2-R2.apk` 完全一致的安装包。
 
 ### 7.1 环境依赖（已在本机验证通过）
 
@@ -289,7 +295,7 @@ bash build-win.sh V1.0.2
 
 ```bash
 cd ldyb5-client
-bash build-win.sh V1.0.2   # 正式版：输出 ldyb5-client-V1.0.2.apk（versionCode=72 / versionName=V1.0.2，manifest 已自带）
+bash build-win.sh V1.0.2-R2   # 正式版：输出 ldyb5-client-V1.0.2-R2.apk（versionCode=73 / versionName=V1.0.2-R2，manifest 已自带）
 # 内测版：第 2 个参数覆盖 versionName，如 bash build-win.sh dev-x 0.9.9-ldyb5（第 3 个参数可另指定 versionCode）
 # 若要把主线源码改回内测版本号，直接改 ldyb5-client/AndroidManifest.xml 的 versionName 即可
 ```

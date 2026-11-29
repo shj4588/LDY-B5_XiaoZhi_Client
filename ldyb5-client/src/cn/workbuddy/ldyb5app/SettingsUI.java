@@ -556,6 +556,19 @@ public class SettingsUI extends Activity {
         // v0.4.0：媒体服务器（MyXiaoZhi_MediaServer）—— 歌单/有声书/歌词/进度同步都靠它；
         // 留空则只用本地电台（听电台不需要服务器）。
         root.addView(section("媒体服务器（音乐 / 有声书 / 歌词 / 进度同步）"));
+        // V1.0.3：媒体库总开关 —— 开了才让小智点歌走媒体服务器（并在工具描述里
+        // 禁止它用云端内置 search_music）；关了点歌交还云端、self_media_* 工具隐藏。
+        root.addView(withSwitch(row("媒体库（点歌走自建服务器）",
+                        "开启后小智点歌/听书一律走下面的媒体服务器，不再用云端的音乐搜索"
+                                + "（公共服务端那个搜不到歌）。需先填好地址；关闭则点歌交还云端。"),
+                AppSettings.mediaLibOn(this),
+                new CompoundButton.OnCheckedChangeListener() {
+                    public void onCheckedChanged(CompoundButton b, boolean v) {
+                        AppSettings.setMediaLibOn(SettingsUI.this, v);
+                        toast(v ? "媒体库已开启（下次对话生效，点歌走媒体服务器）"
+                                : "媒体库已关闭（点歌交还云端）");
+                    }
+                }));
         LinearLayout mediaRow = row("媒体服务器地址",
                 "填 MyXiaoZhi_MediaServer 地址，如 http://192.168.2.189:8100；"
                         + "留空则只用本地电台，听电台不需要服务器");

@@ -658,3 +658,11 @@ flag 覆盖机制保留：需要实验时放 `tsbuf0` / `tsbuf400` / `tsbuf180` 
 - **设备 ID**：统一取 `/sys/class/net/wlan0/address`（真实 WiFi MAC，12 位大写 hex），Android 6+ 的 `WifiManager.getMacAddress()` 占位 `02:00:00:00:00:00` 一律过滤；兜底链 WifiManager→ANDROID_ID→持久化随机 12 位。
 - **MCP 工具 44 → 63**：新增 `self_media_book_ep`（指定集数）、`self_media_book_online`、`self_media_search/seek/progress/lyric`、`self_media_local(_list)`、`self_tv_source`、`self_screen_stay_on/off`、`self_session_quit`（退下/小智下线，含 40 余种口语触发）等。
 - **KWS**：新增 `keywords_empty.txt`（关闭唤醒词模式）。
+
+## 二十、V1.0.2-R2 修订（2026-11-30）
+
+`versionName=V1.0.2-R2` / `versionCode=73`，基线 manifest 已带此版本号，`bash build-win.sh V1.0.2-R2` 即可构建。相对 V1.0.2 的变化：
+
+- **「媒体库」总开关**（`AppSettings.mediaLibOn`，设置页媒体服务器区块）：开启后 `tools/list` 声明全部 `self_media_*` 工具并在点歌类描述末尾追加禁令「★本机已启用自建媒体服务器…禁止调用云端内置 search_music/play_music」；关闭则 `tools/list` 不声明任何 `self_media_*`，`tools/call` 也拒绝。默认关，需手动开。
+- **点歌描述增强**（参考 R1 客户端 `self.r1player.*` 的详尽写法）：`self_media_search` 加「点名直接调别先试探说找不到 / 指定歌手传歌手名连播 / 歌手+歌名整句原样传 / 电台走 kind=radio」。
+- `MediaServer.searchSongs` 加耗时与结果日志（`searchSongs q=[..] OK n=xx ms`）。

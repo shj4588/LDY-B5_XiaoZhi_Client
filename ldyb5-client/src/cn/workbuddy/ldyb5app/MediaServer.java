@@ -393,6 +393,8 @@ public final class MediaServer {
 
     /** 搜歌 → 填入歌单列表，返回提示 */
     public String searchSongs(String query) {
+        long _t0 = android.os.SystemClock.elapsedRealtime();
+        Log.i(TAG, "searchSongs q=[" + query + "]");
         try {
             JSONObject o = getJson("/api/search?q=" + enc(query) + "&n=30&source=all");
             JSONArray arr = o.optJSONArray("list");
@@ -411,7 +413,11 @@ public final class MediaServer {
                     list.add(new Entry(disp, u, r, s, 0, t, a));
                 }
             }
-            if (list.isEmpty()) return "没找到「" + query + "」的歌";
+            if (list.isEmpty()) {
+                Log.w(TAG, "searchSongs EMPTY q=[" + query + "] " + (android.os.SystemClock.elapsedRealtime() - _t0) + "ms");
+                return "没找到「" + query + "」的歌";
+            }
+            Log.i(TAG, "searchSongs OK q=[" + query + "] n=" + list.size() + " " + (android.os.SystemClock.elapsedRealtime() - _t0) + "ms");
             entries = list;
             kind = KIND_SONG;
             localMusic = false;

@@ -593,6 +593,15 @@ public final class XiaoZhiWs {
         }
     }
 
+    /** V1.0.3：媒体库启用时，点歌/听书类工具要加「别用云端音乐搜索」的禁令 */
+    private static boolean isMediaPickTool(String name) {
+        if (name.startsWith("self_media_play") || name.equals("self_media_search")
+                || name.equals("self_media_online_random") || name.equals("self_media_local")
+                || name.equals("self_media_local_list")) return true;
+        if (name.startsWith("self_media_book") || name.equals("self_media_resume")) return true;
+        return false;
+    }
+
     /**
      * ldyb5：向服务器声明 self.music.* 工具（音乐库=NAS 8010 index.json）。
      * 小智 LLM 会按 description 语义调用。
@@ -654,7 +663,7 @@ public final class XiaoZhiWs {
                     {"self_media_play", "从媒体服务器播放：搜索并播放歌曲、有声书点播，或播电台。参数 query：歌名/书名/电台名；kind：song(歌)/book(书)/radio(电台)，省略时自动判断", "query"},
                     {"self_media_local", "随机播放媒体服务器曲库里【本地音乐】的歌曲（服务端 /music 目录下的本地文件，不是在线搜索）。用户说「随机播放本地音乐」「播放本地歌曲」「听本地歌」时用这个；⚠️ 不要把它当搜索词传给 self_media_search", "?count"},
                     {"self_media_local_list", "列出媒体服务器曲库里【本地音乐】有哪些歌（服务端本地文件，非在线歌曲）。用户问「本地有什么歌」「本地音乐列表」时用这个", null},
-                    {"self_media_search", "在媒体服务器【在线曲库】搜索并立即播放歌曲，搜索结果列在右侧。参数 query：歌名或歌手。⚠️ 用户说「本地音乐」时改用 self_media_local；说「随机播放音乐/随便听歌」时改用 self_media_online_random，不要把「随机」当歌名搜", "query"},
+                    {"self_media_search", "在媒体服务器曲库搜索并【立即播放】歌曲，整批结果列在右侧，可接着说「下一首」连听。参数 query：歌名、**歌手名**、或「歌手+歌名」整句。★ 用户点名要听某首歌/某个歌手时**直接调本工具**，不要先回复「找不到」「要不要在线搜索」——后台会先查本地曲库，没有就自动去在线搜并播放，别替后台下结论。★ 用户说「放周杰伦的歌」「来几首邓丽君」「我想听王菲」这类**指定歌手但没说具体歌名**的，query 直接传歌手名（如「周杰伦」），会把该歌手的歌连成一串播放。★ 歌手和歌名一起说（「周杰伦的晴天」「陈奕迅的浮夸」）时**整句原样传**，不要自己拆成只有歌名，否则容易挑到翻唱版。⚠️ 说「本地音乐/本地歌曲」改用 self_media_local；说「随机播放/随便听歌」改用 self_media_online_random，不要把「随机」当歌名搜；说电台名（如「先锋898」）改用 self_media_play 的 kind=radio 或 self_radio_play——电台不是歌。", "query"},
                     {"self_media_online_random", "随机播放媒体服务器【在线曲库】的歌曲（从服务端曲库随机洗牌、已去重、已过滤名字带「随机」字样的怪条目）。用户说「随机播放音乐」「随便放首歌」「在线随机播放」未指定具体歌名时用这个；⚠️ 说「本地音乐」用 self_media_local", "?count"},
                     {"self_media_book", "在媒体服务器找到有声书、列出章节并自动续播（按上次进度回退10秒）。参数 query：书名。⚠️ 只说「播第N集」时不要用这个，改用 self_media_book_ep", "query"},
                     {"self_media_book_ep", "**播放有声书的指定集数**：用户说「播第五集」「我要听第3集」「从第10集开始」「凡人修仙传第5集」「来第20集」时必须调用这个工具，设备会直接跳到该集播放，章节分页会自动翻到包含该集的那一页。参数 query：口语原话，可带书名也可不带（不带=接着当前正在听的那本），例如「凡人修仙传第5集」「第五集」。⚠️ 绝对不要把「第N集」当书名的一部分传给 self_media_book / self_media_play / self_media_resume，那样只会重新列出整本书让用户自己点，不会真的播指定集；也不要把集号从书名里丢掉。", "?query"},
@@ -674,11 +683,24 @@ public final class XiaoZhiWs {
             // v0.4.0：酷我总开关关闭时，tools/list 不声明任何 self_kuwo_* 工具
             boolean kuwoOn = KuwoController.appCtx == null
                     || AppSettings.kuwoOn(KuwoController.appCtx);
+            // V1.0.3：设置页「媒体库」开关开了才算启用。照 AlphaPi 主路 —— 在 tools/list
+            // 的描述里直接下禁令，让云端 LLM 点歌时选本客户端工具、不要用会秒败的服务端
+            // 内置 search_music（公共服务端关不掉，只能在客户端抢意图）。开关关着就不加禁令，
+            // 点歌自然交还云端。
+            boolean mediaLibOn = KuwoController.appCtx != null
+                    && AppSettings.mediaLibOn(KuwoController.appCtx);
+            final String MEDIA_BAN = " ★本机已启用自建媒体服务器：点歌/听歌/搜歌/放音乐、听有声书"
+                    + "一律用本工具，禁止调用云端内置的音乐搜索（search_music/play_music）——"
+                    + "那个搜不到、会失败，只有本工具能播出来。";
             for (String[] d : defs) {
                 if (!kuwoOn && d[0].startsWith("self_kuwo_")) continue;
+                // 媒体库关着：不声明任何 self_media_* 工具（点歌交还云端内置搜索）
+                if (!mediaLibOn && d[0].startsWith("self_media_")) continue;
                 JSONObject t = new JSONObject();
                 t.put("name", d[0]);
-                t.put("description", d[1]);
+                String desc = d[1];
+                if (mediaLibOn && isMediaPickTool(d[0])) desc = desc + MEDIA_BAN;
+                t.put("description", desc);
                 JSONObject schema = new JSONObject();
                 schema.put("type", "object");
                 JSONObject props = new JSONObject();
@@ -875,6 +897,13 @@ public final class XiaoZhiWs {
                 && !AppSettings.kuwoOn(KuwoController.appCtx)) {
             sendToolResult(id, name, query,
                     "酷我音乐已在设置里关闭，请在设置中开启后再使用；也可改用媒体服务器播放音乐");
+            return;
+        }
+        // V1.0.3：媒体库总开关关着时，所有 self_media_* 调用直接拒绝
+        if (name.startsWith("self_media_") && KuwoController.appCtx != null
+                && !AppSettings.mediaLibOn(KuwoController.appCtx)) {
+            sendToolResult(id, name, query,
+                    "媒体库已在设置里关闭，请先在设置页开启「媒体库」开关（并填好媒体服务器地址）再用");
             return;
         }
         // v0.4.0：媒体服务器工具走后台线程（HTTP 请求不能阻塞 WS 读线程）

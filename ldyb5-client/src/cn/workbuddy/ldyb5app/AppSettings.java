@@ -68,6 +68,7 @@ public final class AppSettings {
     private static final String KEY_SRV_LISTEN = "srv_listen";       // v1.3.60：服务器接管拾音（唤醒词不上报）
     // v0.4.0：媒体服务器 / 酷我总开关 / 歌词
     private static final String KEY_KUWO_ON = "kuwo_on";             // 酷我音乐 MCP 总开关（默认开）
+    private static final String KEY_MEDIA_LIB_ON = "media_lib_on";   // 媒体库总开关（默认关；开了才让 LLM 点歌走媒体服务器）
     private static final String KEY_MEDIA_URL = "media_server_url";  // MyXiaoZhi_MediaServer 地址（空=未配置）
     private static final String KEY_LRC_ON = "lyric_on";             // 歌词对话行显示（默认开）
     // v0.5.0：Material Design 3 外观主题（false=深色，true=浅色）
@@ -217,6 +218,16 @@ public final class AppSettings {
 
     public static void setKuwoOn(Context c, boolean v) {
         sp(c).edit().putBoolean(KEY_KUWO_ON, v).apply();
+    }
+
+    /** 媒体库总开关（默认关）。开了 tools/list 给点歌工具加禁令、LLM 点歌走媒体服务器；
+     *  关了点歌交还云端。地址另由 mediaServerUrl 配置，两者独立。 */
+    public static boolean mediaLibOn(Context c) {
+        return sp(c).getBoolean(KEY_MEDIA_LIB_ON, false);
+    }
+
+    public static void setMediaLibOn(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_MEDIA_LIB_ON, v).apply();
     }
 
     /** 媒体服务器基址，如 http://192.168.2.189:8100；空=未配置（电台仍用本地列表） */
