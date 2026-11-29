@@ -83,6 +83,8 @@ public final class SessionController implements
         KwsEngine.ttsPlaying = (s == State.TTS_PLAYING);
         // ldyb5：推给屏幕 UI
         ScreenBus.setState(uiName(s));
+        // v0.5.4g：状态一切换就主动刷灵动岛动画（说话/待机零延迟，不等 150ms 轮询）
+        IslandOverlay.notifyState();
         // v1.3.45：只在「TTS 暂停/恢复」真的翻转时记一行，便于取证
         //（门控/底噪的实际重置由 KwsEngine.feed() 捕获翻转沿后自己做）
         if (KwsEngine.pauseInTts && KwsEngine.ttsPlaying != ttsLatch) {
@@ -98,11 +100,14 @@ public final class SessionController implements
             case CONNECTING: return "连接中…";
             case LISTENING: return "聆听中";
             case TTS_PLAYING: return "说话中";
-            // v0.3.25：IDLE 且 KWS 还没就绪 → 明确告诉用户「引擎正在启动」，
+            // v0.3.25：IDLE 且唤醒引擎还没就绪 → 明确告诉用户「引擎正在启动」，
             // 而不是显示「待唤醒」让人以为喊了没反应是故障。
-            // kwsWakeReady = KWS 引擎就绪 **且** 麦已常驻（真能听见唤醒词了）。
+            // v0.5.4g：**双通道** —— bus 唤醒（原厂小讯小讯，msgcenter 常驻）
+            //   或自建 KWS（引擎+常驻麦）任一就绪即可喊醒，才显示「待唤醒」。
+            //   旧逻辑只看 kwsWakeReady：HYBRID 下 KWS 拿不到麦（unisound 占着）
+            //   就永远卡在「启动中」，哪怕 bus 唤醒一直好使 —— 这是误报。
             default: return userMuted ? "已静音"
-                    : (kwsWakeReady ? "待唤醒" : "唤醒引擎启动中");
+                    : ((kwsWakeReady || busWakeReady) ? "待唤醒" : "唤醒引擎启动中");
         }
     }
 
@@ -113,6 +118,8 @@ public final class SessionController implements
     private void refreshIdleStateText() {
         if (state == State.IDLE) {
             ScreenBus.setState(uiName(state));
+            // v0.5.4g：唤醒就绪文案变化时立即同步灵动岛（待机常驻动画跟着切）
+            IslandOverlay.notifyState();
         }
     }
 
@@ -148,6 +155,23 @@ public final class SessionController implements
      *  还没到手，KWS 依然无音频可听。
      */
     private volatile boolean kwsWakeReady = false;
+
+    /**
+     * v0.5.4g：bus 唤醒（原厂「小讯小讯」，msgcenter 总线）是否已注册就绪。
+     * 与音频无关，服务装配第 2 步就注册好，是 HYBRID 模式下最可靠的唤醒兜底。
+     * UI「待唤醒/启动中」改看 kwsWakeReady || busWakeReady。
+     */
+    private volatile boolean busWakeReady = false;
+
+    /** v0.5.4g：服务层在 WakeupBridge 注册后回调；就绪即刷新文案 + 灵动岛 */
+    public void setBusWakeReady(boolean ready) {
+        if (busWakeReady == ready) {
+            return;
+        }
+        busWakeReady = ready;
+        Log.i(TAG, "bus wake ready=" + ready + " -> " + uiName(state));
+        refreshIdleStateText();
+    }
 
     /** v0.3.24：发出 abort 的时刻。
      *
@@ -506,6 +530,14 @@ public final class SessionController implements
     private volatile long lastUserVoiceMs = 0L;
 
     /**
+     * v0.5.4e：供灵动岛「人声驱动聆听动作」读取 —— 上次「真听到人说话」的
+     * elapsedRealtime 时刻的静态镜像（只认 LISTENING+上行放行+非 TTS 回声的人声帧）。
+     * 灵动岛据此判断：LISTENING 态若距上次人声超过阈值 → 播待机动作，否则播聆听动作。
+     * 与 lastUserVoiceMs 在更新点同步写入，避免暴露实例。
+     */
+    public static volatile long lastUserVoiceAt = 0L;
+
+    /**
      * 「服务器在讲空闲告别语」的静默阈值（秒）。默认 35s。
      * 可用 files/farewell<N> 覆盖（范围 10..120）。
      */
@@ -536,6 +568,15 @@ public final class SessionController implements
      * 静默时长同样 ≥35s。有 STT = 服务器确实在回应我们，就不是告别。
      */
     private volatile boolean sttThisTurn = false;
+
+    /**
+     * v0.4.7：本轮 STT 文本（可多条累加），配合 sttThisTurn 使用。
+     * 用途：连续对话关闭时区分「纯唤醒应答」与「真实一轮对话」——
+     * 纯唤醒时服务端 ASR 常常只把唤醒词本身识别出来（且可能是同音错字，
+     * 如自定义词「大肥鱼」被识别成「大飞鱼。」），这类轮次播完必须继续聆听。
+     * onStt 累加、onTtsStop 结算即清，避免早退分支残留到下一轮。
+     */
+    private volatile String sttTextThisTurn = "";
 
     /**
      * 2026-10-04 18:19:42 实测（用户：「说的是小智小智明天下雨吗」，STT 只出「下雨吗？」）：
@@ -1157,24 +1198,66 @@ public final class SessionController implements
         }
     }
 
-    // ---------------- v0.3.0：音乐为小智让路 ----------------
+    // ---------------- v0.4.3：媒体播放让路（原「音乐为小智让路」） ----------------
 
-    /** 让路期间记住酷我在放（TTS 结束后恢复） */
-    private boolean yieldKuwoPlaying = false;
+    /** 让路期间记住酷我在放（说完结束后恢复） */
+    private volatile boolean yieldKuwoPlaying = false;   // v0.6.3：写 ws 线程 / 读主线程
+    /** v0.4.3：子项「音乐为本人让路」—— 唤醒即暂停，本轮说过话才恢复 */
+    private volatile boolean wakeYieldArmed = false;
+    private volatile boolean wakeYieldKuwo = false;
+    private volatile boolean wakeYieldMedia = false;
 
+    /**
+     * v0.6.3：媒体让路「尾巴延时」。
+     *
+     * 现象：服务器下发 tts stop 时，本地 AudioTrack 里还压着最后几百毫秒音频
+     * （TtsPlayer.onTtsEnd() 只是签记，剩余帧继续 drain）。旧实现在 onTtsStop
+     * 里立刻 musicYieldEnd() → resumeYield()，音乐/电台当场起播，正好盖住小智
+     * 最后几个字 —— 用户听到的就是「话没说完就开始播」。
+     *
+     * 现在两步放行：① 等本地 TTS 真正静音（队列排空、AudioTrack 播完）；
+     * ② 再等 YIELD_TAIL_MS（2s）才恢复媒体。期间若新一轮 TTS 开口或用户唤醒
+     * （musicYieldStart / wakeYieldStart），立刻撤销待放行，不会把新一轮语音盖掉。
+     */
+    private static final long YIELD_TAIL_MS = 2000L;        // 静音后再等多久才放行
+    private static final long YIELD_POLL_MS = 200L;         // 静音检测轮询
+    private static final long YIELD_STALL_MAX_MS = 30000L;  // 兜底：最多等 30s，防永久静音
+
+    // v0.6.3：写方在 ws/音频线程（onTtsStop、onTtsStart），读方在主线程看门狗 → volatile
+    private volatile boolean yieldResumePending = false;
+    private volatile long yieldResumeDeadline = 0L;
+    private volatile long yieldQuietSince = 0L;
+
+    /**
+     * v0.4.3：TTS 开口时让路。范围=酷我 + 媒体服务器/电台音频（MusicPlayer）。
+     * MediaServer 音频用 pauseForYield()（音量=0，保住播放位置），说完 resumeYield()。
+     */
     private void musicYieldStart() {
+        // v0.6.3：新一轮 TTS 开口 —— 撤销上一轮排的「说完放行」，继续压着媒体
+        cancelPendingYieldResume("tts start");
         if (!AppSettings.yieldMusic(appContext)) {
             return;
         }
-        if (!yieldKuwoPlaying && KuwoController.isPlaying()) {
+        // v0.4.0：酷我总开关关闭时完全不碰酷我（连查询/暂停都不做）
+        boolean kuwoOn = KuwoController.appCtx == null
+                || AppSettings.kuwoOn(KuwoController.appCtx);
+        if (kuwoOn && !yieldKuwoPlaying && KuwoController.isPlaying()) {
             yieldKuwoPlaying = true;
             KuwoController.playPause();   // MEDIA_PLAY_PAUSE：播→停
-            Log.i(TAG, "music yield: kuwo paused for TTS");
-            SessionLog.i("music yield: kuwo paused for TTS");
+            Log.i(TAG, "media yield: kuwo paused for TTS");
+            SessionLog.i("media yield: kuwo paused for TTS");
         }
+        // 媒体服务器音频（ExoPlayer）在 TTS 期静音，说完恢复；duckAll 也保留做压音量。
+        MusicPlayer mp = MusicPlayer.I;
+        if (mp != null && !wakeYieldMedia) mp.pauseForYield();
     }
 
     private void musicYieldEnd() {
+        // v0.4.7：无条件 resumeYield() —— 它内部无条件清 sticky 让路态且幂等，
+        // 保证即使 wakeYield* 标记被 cancelYieldResume() 清过（语音点歌路径），
+        // 也不会因漏调而让播放永久静音暂停。
+        MusicPlayer mp = MusicPlayer.I;
+        if (mp != null) mp.resumeYield();
         if (!yieldKuwoPlaying) {
             return;
         }
@@ -1183,17 +1266,157 @@ public final class SessionController implements
         // 打在它还没处理完的上一个状态上。
         main.postDelayed(new Runnable() {
             public void run() {
+                // v0.6.3：新一轮 TTS 已经开始（或又排了待放行）→ 不要恢复酷我，
+                // 否则这声 800ms 后的 PLAY_PAUSE 正好盖在新一轮语音开头。
+                MusicPlayer mi = MusicPlayer.I;
+                if (yieldResumePending || (mi != null && mi.inTtsYield())) {
+                    Log.i(TAG, "media yield: kuwo resume skipped (new tts)");
+                    return;
+                }
                 // v0.3.12：若用户在本轮会话里改听了电台（互斥已把酷我压掉），
                 // 不要恢复酷我 —— 那会通过互斥钩子把电台又停掉，反用户意图。
                 boolean radioOn = MusicPlayer.I != null && MusicPlayer.playing;
-                if (!yieldKuwoPlaying && KuwoController.isPlaying() == false
+                boolean kuwoOn = KuwoController.appCtx == null
+                        || AppSettings.kuwoOn(KuwoController.appCtx);
+                if (kuwoOn && !yieldKuwoPlaying && KuwoController.isPlaying() == false
                         && AppSettings.yieldMusic(appContext) && !radioOn) {
                     KuwoController.playPause();   // 停→播
-                    Log.i(TAG, "music yield: kuwo resumed");
-                    SessionLog.i("music yield: kuwo resumed");
+                    Log.i(TAG, "media yield: kuwo resumed");
+                    SessionLog.i("media yield: kuwo resumed");
                 }
             }
         }, 800L);
+    }
+
+    /**
+     * v0.6.3：排一次「说完再放行」—— 先等本地 TTS 静音，再等 YIELD_TAIL_MS。
+     * 重复调用只刷新兜底截止时间，不会叠加多个任务（用同一个 Runnable）。
+     */
+    private void scheduleYieldResume(String why) {
+        yieldResumePending = true;
+        yieldQuietSince = 0L;
+        yieldResumeDeadline = android.os.SystemClock.elapsedRealtime() + YIELD_STALL_MAX_MS;
+        main.removeCallbacks(yieldResumePoll);
+        main.postDelayed(yieldResumePoll, YIELD_POLL_MS);
+        Log.i(TAG, "yield resume armed (" + why + "), tail=" + YIELD_TAIL_MS + "ms");
+        SessionLog.i("yield resume armed: " + why + " (tail " + YIELD_TAIL_MS + "ms)");
+    }
+
+    /** v0.6.3：新一轮 TTS 开口 / 用户唤醒 → 撤销待放行，媒体继续压着 */
+    private void cancelPendingYieldResume(String why) {
+        if (!yieldResumePending) {
+            return;
+        }
+        yieldResumePending = false;
+        yieldQuietSince = 0L;
+        main.removeCallbacks(yieldResumePoll);
+        Log.i(TAG, "yield resume cancelled (" + why + ")");
+    }
+
+    /**
+     * v0.6.3：让路放行看门狗 —— 每 200ms 看一眼本地喇叭。
+     * 还在出声（tts stop 后的 drain 尾巴）就一直等；静音后从那一刻起再等 2s；
+     * 超 30s 兜底强制放行，绝不让媒体永久静音。
+     */
+    private final Runnable yieldResumePoll = new Runnable() {
+        public void run() {
+            if (!yieldResumePending) {
+                return;
+            }
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (ttsAudioStillPlaying() && now < yieldResumeDeadline) {
+                yieldQuietSince = 0L;
+                main.postDelayed(this, YIELD_POLL_MS);
+                return;
+            }
+            if (yieldQuietSince == 0L) {
+                yieldQuietSince = now;
+                Log.i(TAG, "yield resume: tts tail drained -> wait " + YIELD_TAIL_MS + "ms");
+            }
+            if (now - yieldQuietSince < YIELD_TAIL_MS) {
+                main.postDelayed(this, YIELD_POLL_MS);
+                return;
+            }
+            yieldResumePending = false;
+            yieldQuietSince = 0L;
+            Log.i(TAG, "yield resume: release media now");
+            SessionLog.i("yield resume: media released after tail");
+            musicYieldEnd();   // 内部 resumeYield + 酷我 800ms 后恢复（幂等）
+            wakeYieldEnd();
+        }
+    };
+
+    /**
+     * v0.4.3 子项「音乐为本人让路」：唤醒那一刻就暂停播放（不等 TTS）。
+     * 只对当前正在出声的播放生效；已经手动停播的不动。
+     * 恢复只在「说过话（有 TTS）」或会话自然收尾时进行，见 wakeYieldEnd()。
+     */
+    private void wakeYieldStart() {
+        wakeYieldArmed = false;
+        wakeYieldKuwo = false;
+        wakeYieldMedia = false;
+        // v0.6.3：用户又唤醒了 —— 上一轮排的「说完放行」作废，媒体保持安静
+        cancelPendingYieldResume("wakeup");
+        if (!AppSettings.yieldOnWake(appContext) || !AppSettings.yieldMusic(appContext)) {
+            return;
+        }
+        boolean kuwoOn = KuwoController.appCtx == null
+                || AppSettings.kuwoOn(KuwoController.appCtx);
+        if (kuwoOn && KuwoController.isPlaying()) {
+            wakeYieldKuwo = true;
+            KuwoController.playPause();
+            Log.i(TAG, "wake yield: kuwo paused on wakeup");
+            SessionLog.i("wake yield: kuwo paused on wakeup");
+        }
+        MusicPlayer mp = MusicPlayer.I;
+        if (mp != null && mp.playing) {
+            mp.pauseForYield();
+            wakeYieldMedia = true;
+            Log.i(TAG, "wake yield: media paused on wakeup");
+            SessionLog.i("wake yield: media paused on wakeup");
+        }
+        wakeYieldArmed = wakeYieldKuwo || wakeYieldMedia;
+    }
+
+    /** 小智说完/会话收尾后恢复唤醒时暂停的播放；用户手动停播已清标记，不恢复。 */
+    private void wakeYieldEnd() {
+        if (!wakeYieldArmed) return;
+        wakeYieldArmed = false;
+        MusicPlayer mp = MusicPlayer.I;
+        if (wakeYieldMedia && mp != null) mp.resumeYield();
+        if (wakeYieldKuwo) {
+            final boolean kuwoOn = KuwoController.appCtx == null
+                    || AppSettings.kuwoOn(KuwoController.appCtx);
+            main.postDelayed(new Runnable() {
+                public void run() {
+                    if (kuwoOn && KuwoController.isPlaying() == false) {
+                        KuwoController.playPause();
+                        Log.i(TAG, "wake yield: kuwo resumed after speech");
+                        SessionLog.i("wake yield: kuwo resumed after speech");
+                    }
+                }
+            }, 800L);
+        }
+        wakeYieldKuwo = false;
+        wakeYieldMedia = false;
+    }
+
+    /** 用户手动停播/切曲：作废所有待恢复的让路标记（防止「小智说完又自己响」） */
+    private void cancelYieldResume() {
+        // v0.6.3：连同「静音 + 2s」的待放行任务一起撤销，别再自动起播
+        cancelPendingYieldResume("user stopped");
+        yieldKuwoPlaying = false;
+        wakeYieldArmed = false;
+        wakeYieldKuwo = false;
+        wakeYieldMedia = false;
+        MusicPlayer.cancelYieldAll();
+    }
+
+    /** 工具/界面调用：用户主动停播/暂停 → 不让让路逻辑再自动恢复 */
+    public static void onUserStoppedPlayback() {
+        SessionController sc = I;
+        if (sc != null) sc.cancelYieldResume();
+        else MusicPlayer.cancelYieldAll();
     }
 
     /**
@@ -1386,6 +1609,16 @@ public final class SessionController implements
     }
 
     /**
+     * v0.5.4g：本地喇叭是否仍在播 TTS 音频（含 tts stop 后队列未排空的尾巴）。
+     * 灵动岛据此在「服务器已发 stop、状态切回 LISTENING、但话还没说完」的窗口里
+     * 继续显示说话动画，避免中途跳成待机动作。
+     */
+    public static boolean ttsAudioStillPlaying() {
+        SessionController sc = I;
+        return sc != null && sc.player != null && sc.player.isPlaying();
+    }
+
+    /**
      * 运行期挂载/摘除 KWS。
      * KWS 是异步初始化的（native 初始化可能崩，必须隔离），
      * 初始化成功后才通过这里接上；失败则传 null，走纯总线唤醒。
@@ -1486,6 +1719,8 @@ public final class SessionController implements
         latFirstUplinkMs = 0L;
         latSttMs = 0L;
         latFirstTtsMs = 0L;
+        // v0.4.3 子项「音乐为本人让路」：唤醒即暂停（打断路径也走，避免 TTS 前漏暂停）
+        wakeYieldStart();
         wakeScreen();               // v0.3.0：唤醒亮屏（设置可关）
         Log.i(TAG, "wakeup src=" + src + " state=" + state);
         SessionLog.i("wakeup src=" + src + " state=" + state);
@@ -1727,6 +1962,7 @@ public final class SessionController implements
         echoQuietRun = 0;
         // v1.3.23：新会话的「上次人声」从现在算起 —— 刚开的会话绝不能被误判成告别
         lastUserVoiceMs = android.os.SystemClock.elapsedRealtime();
+        lastUserVoiceAt = lastUserVoiceMs;   // v0.5.4e：同步灵动岛镜像
         // v1.3.24：告别判定的新基准也要归零，否则**新会话的第一条 TTS** 会拿着
         // 上一条会话留下的 lastTtsStopMs 算出「静默 5 分钟」→ 被当成告别语提前关掉。
         lastTtsStopMs = android.os.SystemClock.elapsedRealtime();
@@ -1931,7 +2167,9 @@ public final class SessionController implements
         if (wasSession) {
             Log.i(TAG, "back to IDLE");
             SessionLog.i("back to IDLE");
-            musicYieldEnd();   // v0.3.0：会话收尾兜底——让路中的酷我恢复播放
+            // v0.6.3：会话收尾也走「静音 + 2s」放行（若有 TTS 尾巴还在播），
+            // 否则收尾这一刻正好把最后几个字盖掉。
+            scheduleYieldResume("session idle");
             writeUplinkDump(); // v1.3.3：会话结束落盘本会话上行 PCM
             // v1.3.16：若是「唤醒触发的硬重启」，马上要开新会话，绝不能把媒体
             // 流静音罩上（否则新一轮 TTS 直接哑掉）—— 静音罩只给真收会话用。
@@ -1984,6 +2222,7 @@ public final class SessionController implements
                 // 排除 TTS 播放回声与 TTS 尾巴的恢复窗口，避免告别判定被喇叭声骗过。
                 if (state == State.LISTENING && !suppressUplink && !farewellActive) {
                     lastUserVoiceMs = android.os.SystemClock.elapsedRealtime();
+                    lastUserVoiceAt = lastUserVoiceMs;   // v0.5.4e：同步灵动岛镜像
                 }
             }
         }
@@ -2460,10 +2699,18 @@ public final class SessionController implements
      */
     public void onTtsStop(boolean aborted) {
         Log.i(TAG, "TTS stop" + (aborted ? " (barge-in abort)" : ""));
+        // v0.4.7：先留一份「本轮用户是否真说过话 / 说了什么」的快照 —— 下方会把
+        // sttThisTurn、sttTextThisTurn 清零，而连续对话关闭的一次性结束判定需要
+        // 用这两个快照区分「纯唤醒应答」与「真实一轮对话」。
+        final boolean hadSttThisTurn = sttThisTurn;
+        final String sttTextThisTurnSnap = sttTextThisTurn;
+        sttTextThisTurn = "";   // 结算即清（下方多个 early-return 分支都不残留）
         AudioCapture.ttsActive = false;  // v0.3.19：关 TTS 期回声诊断
         SessionLog.i("TTS stop" + (aborted ? " (barge-in abort)" : ""));
-        MusicPlayer.duckAll(false);   // ldyb5：TTS 说完，音乐恢复原音量
-        musicYieldEnd();              // v0.3.0：让路结束，恢复酷我
+        MusicPlayer.duckAll(false);   // ldyb5：TTS 说话结束，解除压音量
+        // v0.6.3：不在这里立刻恢复媒体 —— 本地还剩 tts stop 尾巴没播完，
+        // 直接 resumeYield 会把小智最后几个字盖住。交给看门狗：静音后再等 2s。
+        scheduleYieldResume("tts stop");
         main.removeCallbacks(ttsStaleCheck);   // v1.3.16：正常收到 stop，撤掉静默看门狗
         touchDownlink();                       // v1.3.16
         lastTtsStopMs = android.os.SystemClock.elapsedRealtime(); // v1.3.18：周转埋点基准
@@ -2534,6 +2781,38 @@ public final class SessionController implements
             Log.i(TAG, fm);
             SessionLog.i(fm);
             return;
+        }
+
+        // ===== v0.4.6：连续对话关 —— 每轮对话一次性结束，不再自动续听 =====
+        // 开启（默认）= 走下方标准续听流程（重发 listen start + 恢复上行 + 空闲看门狗）。
+        // 关闭 = TTS 播完即关会话回 IDLE，用户必须重新喊唤醒词才能进行下一轮。
+        // 复用 farewellEndTask：它等本地 TTS 真正播完再 ws.close("farewell")
+        // （close → onClosed → enterIdle，还麦/清状态），这里语义上是一次性结束。
+        if (appContext != null && !AppSettings.continuousChat(appContext)) {
+            // v0.4.7：纯唤醒（只喊了唤醒词 / 唤醒词没上传 / ASR 只把唤醒词同音字
+            // 识别出来）时，服务端回的是问候、应答语，用户还没开口说话。这种轮次
+            // 不能一次性结束，否则「喊醒 -> 说完回复语就关闭」= 根本无法开始对话。
+            // 落到下方标准续听流程（重发 listen start + 恢复上行）；只有用户真说过
+            // 实质指令的一轮，才在 TTS 播完后一次性结束会话。
+            if (isWakeOnlyTurn(hadSttThisTurn, sttTextThisTurnSnap)) {
+                String wm = "continuous chat OFF but wake-only turn (stt=\""
+                        + sttTextThisTurnSnap + "\") -> keep listening, no close";
+                Log.i(TAG, wm);
+                SessionLog.i(wm);
+                // 不 return：继续走下面的标准续听
+            } else {
+                suppressUplink = true;   // 收尾期别把 TTS 尾巴喂回服务器
+                setState(State.LISTENING);
+                main.removeCallbacks(noTtsWatchdog);
+                main.removeCallbacks(resumeUplinkTask);
+                main.removeCallbacks(farewellEndTask);
+                farewellActive = true;
+                main.postDelayed(farewellEndTask, 800L);
+                String om = "continuous chat OFF -> one-shot session, close after TTS";
+                Log.i(TAG, om);
+                SessionLog.i(om);
+                return;
+            }
         }
 
         // ============ v1.3.12：TTS 结束后必须【重发 listen start】 ============
@@ -2647,6 +2926,11 @@ public final class SessionController implements
         disarmWakeProbe();   // v1.3.19：服务器听懂了 = 会话是活的，探测解除
         clearShadow();
         sttThisTurn = true;  // v1.3.23：有 STT = 服务器确实在回应，本轮不可能是「空闲告别」
+        // v0.4.7：累记本轮 STT 文本，供连续对话关闭时判定「纯唤醒应答」
+        sttTextThisTurn = (sttTextThisTurn + " " + (text == null ? "" : text)).trim();
+        if (sttTextThisTurn.length() > 256) {
+            sttTextThisTurn = sttTextThisTurn.substring(sttTextThisTurn.length() - 256);
+        }
         touchDownlink();   // v1.3.16
         // v1.3.14：延迟埋点 —— 唤醒 -> 服务器出 STT 文字（用户说完到出字）
         latSttMs = android.os.SystemClock.elapsedRealtime();
@@ -2655,6 +2939,51 @@ public final class SessionController implements
             Log.i(TAG, "lat: wake->STT = " + d + "ms");
             SessionLog.i("lat: wake->STT = " + d + "ms");
         }
+    }
+
+    /**
+     * v0.4.7：连续对话关闭时，判断本轮是否只是「纯唤醒应答」。
+     *
+     * 纯唤醒 = 用户只喊了唤醒词（或唤醒词没被上传、ASR 没识别出任何字），
+     * 服务端回的是问候 /「在呢」类应答语，用户其实还没开口说话。这种轮次
+     * 播完必须继续聆听，否则「喊醒 -> 说完回复语就关闭」= 根本无法开始对话。
+     * 只有「用户说过实质指令」的一轮才允许一次性结束会话。
+     *
+     * 判定用 PinyinKws.homophoneKey 做同音折叠：自定义唤醒词「大肥鱼」常被
+     * ASR 识别成「大飞鱼。」/「大非鱼」，字面比不上，拼音骨架都是 dafeiyu。
+     */
+    private boolean isWakeOnlyTurn(boolean hadStt, String sttText) {
+        if (appContext == null) {
+            return false;
+        }
+        // 没有任何 STT：唤醒词不上报 / 服务器没识别出字 —— 典型纯唤醒
+        if (!hadStt || sttText == null || sttText.trim().length() == 0) {
+            return true;
+        }
+        String wake = AppSettings.wakeWord(appContext);
+        String kw = PinyinKws.homophoneKey(appContext, wake);
+        String ks = PinyinKws.homophoneKey(appContext, sttText);
+        if (kw == null || ks == null || kw.length() == 0) {
+            // 拼音表不可用：退化成「去标点后完全相等 / STT 只是唤醒词前缀」
+            String wn = wake.replaceAll("[\\p{P}\\p{Z}\\s]", "");
+            String sn = sttText.replaceAll("[\\p{P}\\p{Z}\\s]", "");
+            return sn.equals(wn) || (sn.length() <= wn.length() && wn.startsWith(sn));
+        }
+        if (ks.equals(kw)) {
+            return true;   // 归一化后就是唤醒词（含同音错字）
+        }
+        // ASR 吞头/吞尾（自定义词可能只识别出「飞鱼」、叠词「小智小智」只出
+        // 「智小智」）：STT 骨架是唤醒词骨架的子串，同样算纯唤醒。
+        if (ks.length() < kw.length() && kw.contains(ks)) {
+            return true;
+        }
+        // ASR 偶尔把叠词唤醒词识别成 2~3 遍（「小智小智小智」）：剩余部分
+        // 仍是唤醒词骨架的前缀才算纯唤醒；带任何实质内容都不算。
+        if (ks.length() > kw.length() && ks.length() <= kw.length() * 2
+                && ks.startsWith(kw)) {
+            return kw.startsWith(ks.substring(kw.length()));
+        }
+        return false;
     }
 
     @Override

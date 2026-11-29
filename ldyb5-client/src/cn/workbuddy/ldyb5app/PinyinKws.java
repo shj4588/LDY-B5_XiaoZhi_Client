@@ -107,6 +107,46 @@ public final class PinyinKws {
         return sb.toString();
     }
 
+    /**
+     * v0.4.7：汉字串 → 无声调拼音骨架，用于「STT 是否只是唤醒词」的同音判定。
+     * 例：自定义唤醒词「大肥鱼」与服务端 ASR 误识的「大飞鱼。」都归一化成
+     * "dafeiyu"（pinyin_table 里 飞=fei1 / 肥=fei2 / 非=fei1，去调后一致）。
+     *
+     * 标点 / 空白 / 数字 / 拉丁字母忽略；拼音表外的汉字原样保留
+     * （避免把「大飞鱼我第6集」里表外字吞掉后误判成纯唤醒）。
+     * 表未加载时返回 null，调用方需退化处理。
+     */
+    public static String homophoneKey(Context ctx, String s) {
+        ensure(ctx);
+        if (table == null || s == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        int i = 0;
+        while (i < s.length()) {
+            int cp = s.codePointAt(i);
+            i += Character.charCount(cp);
+            String ch = new String(Character.toChars(cp));
+            String py = table.get(ch);
+            if (py != null) {
+                int end = py.length();
+                while (end > 0) {
+                    char c = py.charAt(end - 1);
+                    if (c >= '0' && c <= '9') {
+                        end--;
+                    } else {
+                        break;
+                    }
+                }
+                sb.append(py.substring(0, end).trim());
+            } else if (cp >= 0x4E00 && cp <= 0x9FFF) {
+                sb.append(ch);   // 表外汉字：原样保留，不参与同音折叠
+            }
+            // 其它（标点/空白/数字/字母）：忽略
+        }
+        return sb.toString();
+    }
+
     /** "zhi4" -> {"zh","ì"}；"yu2" -> {"ǘ"}；失败返回 null */
     public static String[] syllableToTokens(String py) {
         int tone = 0;
@@ -119,50 +159,35 @@ public final class PinyinKws {
         if (letters.length() == 0) {
             return null;
         }
-        // ---- 正字法折叠：y / w / yu ----
-        if (letters.startsWith("yuan")) {
-            letters = "uan" + letters.substring(4);
-        } else if (letters.startsWith("yue")) {
-            letters = "ve" + letters.substring(3);
-        } else if (letters.startsWith("yun")) {
-            letters = "un" + letters.substring(3);
-        } else if (letters.startsWith("yu")) {
-            letters = "v" + letters.substring(2);
-        } else if (letters.startsWith("y")) {
-            letters = "i" + letters.substring(1);
-            if (letters.startsWith("ii")) {
-                letters = "i" + letters.substring(2);
-            }
-            if (letters.startsWith("iou")) {
-                letters = "ou" + letters.substring(3);
-            }
-        } else if (letters.startsWith("w")) {
-            letters = "u" + letters.substring(1);
-            if (letters.startsWith("uu")) {
-                letters = "u" + letters.substring(2);
-            }
-            if (letters.startsWith("uei")) {
-                letters = "ui" + letters.substring(3);
-            }
-            if (letters.startsWith("ueng")) {
-                letters = "eng" + letters.substring(4);
-            }
-            if (letters.startsWith("uen")) {
-                letters = "un" + letters.substring(3);
-            }
-        }
-        // ---- 声母切分 ----
+        // ---- y / w 处理 ----
+        // v0.4.4f：本模型的 tokens.txt 把 y/w 当独立声母（token 11/38），
+        // 且「鱼 yu2」要用 `y ú`、「我 wo3」要用 `w ǒ`。旧实现按正字法把
+        // yu→v(ǘ)、wo→ǒ，实测自定义词「大肥鱼啊」即使阈值放到 0.001 也 0 命中。
         String initial = "";
         String fin = letters;
-        if (letters.length() > 2
-                && (letters.startsWith("zh") || letters.startsWith("ch")
-                || letters.startsWith("sh"))) {
-            initial = letters.substring(0, 2);
-            fin = letters.substring(2);
-        } else if (letters.length() > 1
-                && "bpmfdtnlgkhjqxrzcs".indexOf(letters.charAt(0)) >= 0) {
-            initial = letters.substring(0, 1);
-            fin = letters.substring(1);
+        if (letters.startsWith("yuan")) {
+            initial = "y"; fin = "uan" + letters.substring(4);
+        } else if (letters.startsWith("yue")) {
+            initial = "y"; fin = "ue" + letters.substring(3);
+        } else if (letters.startsWith("yun")) {
+            initial = "y"; fin = "un" + letters.substring(3);
+        } else if (letters.startsWith("yu")) {
+            initial = "y"; fin = "u" + letters.substring(2);
+        } else if (letters.startsWith("y")) {
+            initial = "y"; fin = letters.substring(1);
+        } else if (letters.startsWith("w")) {
+            initial = "w"; fin = letters.substring(1);
+        }
+        // ---- 声母切分（y/w 已单独处理）----
+        if (initial.length() == 0 && fin.length() > 2
+                && (fin.startsWith("zh") || fin.startsWith("ch")
+                || fin.startsWith("sh"))) {
+            initial = fin.substring(0, 2);
+            fin = fin.substring(2);
+        } else if (initial.length() == 0 && fin.length() > 1
+                && "bpmfdtnlgkhjqxrzcs".indexOf(fin.charAt(0)) >= 0) {
+            initial = fin.substring(0, 1);
+            fin = fin.substring(1);
         }
         if (fin.length() == 0) {
             return null;
@@ -172,7 +197,14 @@ public final class PinyinKws {
         if (tone >= 1 && tone <= 4) {
             order = new int[]{tone, 3, 2, 4, 1};
         } else {
-            order = new int[]{1, 2, 3, 4};   // 轻声/未知：逐调试
+            // v0.4.4f：轻声优先用「无调 token」。pinyin_table 里「啊 a」是轻声，
+            // 旧实现无条件补成 ā，导致「小智啊」在 thr=0.001/score=10 下也 0 命中。
+            String neutral = fin.indexOf('v') >= 0 ? fin.replace('v', 'ü') : fin;
+            if (tokens.containsKey(neutral)) {
+                return initial.length() > 0 && tokens.containsKey(initial)
+                        ? new String[]{initial, neutral} : new String[]{neutral};
+            }
+            order = new int[]{1, 2, 3, 4};   // 无轻声 token 时逐调试兜底
         }
         for (int t : order) {
             String tok = markFinal(fin, t);

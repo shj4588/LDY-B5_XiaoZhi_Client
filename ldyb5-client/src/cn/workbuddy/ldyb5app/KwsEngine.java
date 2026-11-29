@@ -63,6 +63,9 @@ public final class KwsEngine {
     private static final String TOKENS   = ASSET_DIR + "/tokens.txt";
     /** v0.3.0：默认关键词表（自定义唤醒词走 AppSettings，失败回退到它） */
     private static final String KEYWORDS = ASSET_DIR + "/keywords.txt";
+    /** v0.4.4g：空词表。createStream(customLine) 是【追加】语义，不会替换
+     *  config 词表；自定义唤醒词时用它，避免 keywords.txt 的「小智小智」永远生效。 */
+    private static final String KEYWORDS_EMPTY = ASSET_DIR + "/keywords_empty.txt";
 
     // ================== v0.3.0：总开关 ==================
     /** 设置里「启用小智」关闭时置 true：feed() 直接返回，一个核都不烧。
@@ -259,8 +262,33 @@ public final class KwsEngine {
                 kwFile = ASSET_DIR + "/keywords_tianmao.txt";
                 preset = true;
             }
+            // v0.4.4g：先把自定义行的生成结果算出来，再决定 config 词表。
+            // 旧实现 cfg 永远指向 keywords.txt，而 createStream(customLine) 是
+            // 【追加】语义 —— 实测「大肥鱼」生效的同时「小智小智」照样能唤醒，
+            // 用户体感就是「改唤醒词没用」。离线交叉实验确认：config 用空词表时
+            // createStream 的自定义行才是唯一生效词，预设词不再误触发。
+            String customLine = null;
+            if (!preset) {
+                customLine = PinyinKws.toKeywordLine(ctx, kwWord);
+                if (customLine == null) {
+                    String m = "唤醒词「" + kwWord + "」拼音转换失败，回退默认唤醒词";
+                    Log.w(TAG, m);
+                    SessionLog.i(m);
+                } else {
+                    // 转换成功：config 用空词表，createStream 注入的词成为唯一词
+                    kwFile = KEYWORDS_EMPTY;
+                }
+            }
+            // v0.4.4g：自定义唤醒词的 score 上限钳到 4.0。
+            // 离线复算（大肥鱼/肥鱼肥鱼等自定义词）证实 score>=6 会让自定义词
+            // 反而 0 命中，2..5 稳定命中；而预设词「小智小智」最优是 6.0。
+            // 二者工作点不同：预设走档位原值，自定义走这段 clamp。
+            float useScore = score;
+            if (!preset && customLine != null && useScore > 4.0f) {
+                useScore = 4.0f;
+            }
             // v1.3.25：score / threshold 改为可配（默认 score=2.0 / threshold=0.15）
-            cfg.setKeywordsScore(score);
+            cfg.setKeywordsScore(useScore);
             // 原 0.25 是 sherpa-onnx 中文 KWS 常用阈值；远场 + KWS 前置增益后
             // 信噪条件变了，默认放到 0.15（更灵敏）。过高漏唤醒、过低误唤醒。
             cfg.setKeywordsThreshold(threshold);
@@ -276,19 +304,14 @@ public final class KwsEngine {
                 Log.e(TAG, "keywords " + kwFile + " failed, fallback " + KEYWORDS, t2);
                 SessionLog.i("keywords " + kwFile + " failed (" + t2 + "), fallback default");
                 spotter = null;
+                customLine = null;   // v0.4.4g：fallback 到默认词表，自定义行作废，避免串词
+                kwFile = KEYWORDS;
                 cfg.setKeywordsFile(KEYWORDS);
                 spotter = new KeywordSpotter(ctx.getAssets(), cfg);
             }
-            // ---- v0.3.2：任意唤醒词（内容接口）----
-            String customLine = null;
-            if (!preset) {
-                customLine = PinyinKws.toKeywordLine(ctx, kwWord);
-                if (customLine == null) {
-                    String m = "唤醒词「" + kwWord + "」拼音转换失败，回退默认唤醒词";
-                    Log.w(TAG, m);
-                    SessionLog.i(m);
-                }
-            }
+            // ---- v0.3.2 / v0.4.4g：任意唤醒词（内容接口）----
+            // customLine 已在上面算好；config 此时要么是空词表（自定义），
+            // 要么是预设词文件，createStream(customLine) 把唯一的自定义词注入。
             if (customLine != null) {
                 stream = spotter.createStream(customLine);
                 if (stream == null) {
@@ -302,7 +325,7 @@ public final class KwsEngine {
             String ready = "KwsEngine ready (assets mode) wakeWord=" + kwWord
                     + (customLine != null ? " [custom:" + customLine + "]" : " [file:" + kwFile + "]")
                     + " gain=" + gain
-                    + " thr=" + threshold + " score=" + score
+                    + " thr=" + threshold + " score=" + useScore
                     + " paths=" + maxActivePaths + " blank=" + numTrailingBlanks
                     + " threads=" + numThreads
                     + " dump=" + dumpEnabled;

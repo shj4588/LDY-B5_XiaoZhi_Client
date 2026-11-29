@@ -166,6 +166,173 @@ public class Ldyb5ClientService extends Service {
             }
         }, new IntentFilter("cn.workbuddy.ldyb5app.DEBUG_WAKE"));
 
+        // v0.4.6：adb 调试 TTS stop（验证连续对话开/关两条收尾分支）
+        //   am broadcast -a cn.workbuddy.ldyb5app.DEBUG_TTS --es act stop
+        registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context ctx, android.content.Intent intent) {
+                String a = intent.getStringExtra("act");
+                Log.i(TAG, "DEBUG_TTS broadcast received act=" + a);
+                if ("start".equals(a) && session != null) {
+                    session.onTtsStart();   // v0.4.7：验证媒体让路（sticky yield）用
+                } else if ("stop".equals(a) && session != null) {
+                    session.onTtsStop(false);
+                } else if ("quit".equals(a)) {
+                    // v0.4.9：验证「退下/下线」路径（生产 requestQuit → close → enterIdle）
+                    Log.i(TAG, "DEBUG_TTS quit => " + (ws == null ? "ws=null" : ws.debugQuit()));
+                } else if ("theme".equals(a)) {
+                    // v0.5.0：切换 M3 深/浅外观（改完重启界面即可生效）
+                    boolean light = "light".equals(intent.getStringExtra("v"));
+                    AppSettings.setMd3Light(ctx, light);
+                    Log.i(TAG, "DEBUG_TTS theme => " + (light ? "light" : "dark"));
+                } else if ("fontreset".equals(a)) {
+                    // v0.5.0：把旧的大字号重置为 M3 推荐（时间自动 / 日期 15sp）
+                    AppSettings.setTimeSize(ctx, 0f);
+                    AppSettings.setDateSize(ctx, 15f);
+                    Log.i(TAG, "DEBUG_TTS fontreset => M3 recommended");
+                } else if ("fontbig".equals(a)) {
+                    // v0.5.0：验证「小智栏随时钟大小联动」——还原成大时钟场景
+                    AppSettings.setTimeSize(ctx, 160f);
+                    AppSettings.setDateSize(ctx, 29f);
+                    Log.i(TAG, "DEBUG_TTS fontbig => 160/29 for linkage test");
+                } else if ("convo".equals(a)) {
+                    // v0.5.2：回归「歌词替换对话框」——往对话记录塞两行，确认
+                    // 歌词模式隐藏期间对话仍累积、停播后能完整恢复。
+                    // am broadcast -a cn.workbuddy.ldyb5app.DEBUG_TTS --es act convo --es v 你好
+                    String v = intent.getStringExtra("v");
+                    ScreenBus.stt = v == null || v.length() == 0 ? "现在在放什么歌" : v;
+                    ScreenBus.llm = "正在为你播放 Hotel California";
+                    Log.i(TAG, "DEBUG_TTS convo => " + ScreenBus.stt);
+                } else if ("skin".equals(a)) {
+                    // v0.5.4：回归自定义机器人外观。v=on/off/reload
+                    // am broadcast -a cn.workbuddy.ldyb5app.DEBUG_TTS --es act skin --es v on
+                    String v = intent.getStringExtra("v");
+                    if ("on".equals(v)) AppSettings.setIslandSkinOn(ctx, true);
+                    else if ("off".equals(v)) AppSettings.setIslandSkinOn(ctx, false);
+                    IslandOverlay.reloadSkin(ctx);
+                    Log.i(TAG, "DEBUG_TTS skin " + v + " => " + IslandOverlay.skinStatus());
+                } else if ("idle".equals(a)) {
+                    // v0.5.4e：待机常驻开关 v=on/off
+                    String v = intent.getStringExtra("v");
+                    AppSettings.setIslandIdleAlways(ctx, "on".equals(v));
+                    IslandOverlay.refreshNow();
+                    Log.i(TAG, "DEBUG_TTS idle-always => " + "on".equals(v));
+                } else if ("voice".equals(a)) {
+                    // v0.5.4e：人声驱动开关 v=on/off/test（test=模拟一次真人声）
+                    String v = intent.getStringExtra("v");
+                    if ("test".equals(v)) {
+                        SessionController.lastUserVoiceAt =
+                                android.os.SystemClock.elapsedRealtime();
+                        IslandOverlay.refreshNow();
+                        Log.i(TAG, "DEBUG_TTS voice TEST injected -> listen mood");
+                    } else {
+                        AppSettings.setIslandVoiceDriven(ctx, "on".equals(v));
+                        IslandOverlay.refreshNow();
+                        Log.i(TAG, "DEBUG_TTS voice-driven => " + "on".equals(v)
+                                + " lastVoiceAgo="
+                                + (android.os.SystemClock.elapsedRealtime()
+                                        - SessionController.lastUserVoiceAt) + "ms");
+                    }
+                }
+            }
+        }, new IntentFilter("cn.workbuddy.ldyb5app.DEBUG_TTS"));
+
+        // v0.4.1：adb 调试媒体服务器 —— am broadcast -a cn.workbuddy.ldyb5app.DEBUG_MEDIA --es act search --es q 晴天
+        // act: tool_search / tool_resume / search / local / locallist / onlinerandom /
+        //      book / ep / onbook / play / resume / next / prev / stop / radio / lyric /
+        //      pos / status / saved / restore / toRadio / devid / tick / seek / autonext
+        registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(final android.content.Context ctx, final android.content.Intent intent) {
+                final String act = intent.getStringExtra("act");
+                final String q = intent.getStringExtra("q");
+                new Thread(new Runnable() {
+                    public void run() {
+                        try {
+                            MediaServer ms = MediaServer.get(ctx);
+                            String r;
+                            if ("tool_search".equals(act)) {
+                                // 模拟 self_media_search 工具路径：搜完自动播第一首
+                                r = ms.searchSongs(q);
+                                if (r.startsWith("找到") && ms.hasMediaList()) r += "，" + ms.playIndex(0);
+                            } else if ("tool_resume".equals(act)) {
+                                // 模拟 self_media_resume 工具路径：真续播（回退10秒）
+                                r = ms.resumePlay(q);
+                            } else if ("search".equals(act)) r = ms.searchSongs(q);
+                            else if ("local".equals(act)) r = ms.playLocalRandom(0);
+                            else if ("locallist".equals(act)) r = ms.listLocal();
+                            else if ("onlinerandom".equals(act)) r = ms.playOnlineRandom(0);
+                            else if ("book".equals(act)) r = ms.searchBook(q);
+                            else if ("ep".equals(act)) {
+                                // v0.5.1：模拟「播第N集」——q 传口语，如「凡人修仙传第5集」/「第五集」
+                                String er = ms.playBookEpisode(q);
+                                r = er != null ? er : "not an episode command: " + q;
+                            }
+                            else if ("onbook".equals(act)) {
+                                // v0.4.7：在线有声书（忽略本地、缓存→在线）+ 自动续播
+                                r = ms.searchBookOnline(q);
+                                if (r.contains("已列在右侧")) r += " | " + ms.playBookResume();
+                            }
+                            else if ("play".equals(act)) {
+                                // v0.4.7：q 为数字时按该下标播放（分页边界验证用），否则播第一项
+                                int idx = 0;
+                                try { idx = Integer.parseInt(q == null ? "" : q.trim()); } catch (Throwable ignore) {}
+                                r = ms.playIndex(idx);
+                            }
+                            else if ("resume".equals(act)) r = ms.playBookResume();
+                            else if ("next".equals(act)) r = ms.next();
+                            else if ("prev".equals(act)) r = ms.prev();
+                            else if ("stop".equals(act)) { ms.stopAndReport(); r = "stopped"; }
+                            else if ("radio".equals(act)) {
+                                MusicPlayer rp = MusicPlayer.I;
+                                if (rp != null) { rp.radio(q == null ? "国际新闻" : q); r = "local radio: " + q; }
+                                else r = "player not ready";
+                            }
+                            else if ("saved".equals(act)) {
+                                r = "saved=" + ms.hasSavedList()
+                                        + " label=" + (ms.hasSavedList() ? ms.savedListLabel() : "-")
+                                        + " media=" + ms.hasMediaList();
+                            }
+                            else if ("restore".equals(act)) { ms.restoreSavedList(); r = "restored"; }
+                            else if ("toRadio".equals(act)) { ms.clearToRadio(); r = "to radio"; }
+                            else if ("lyric".equals(act)) r = "lyric lines via ScreenBus";
+                            else if ("pos".equals(act)) {
+                                MusicPlayer p = MusicPlayer.I;
+                                r = "player=" + (p == null ? "null" : ("playing=" + p.playing
+                                        + " pos=" + p.playbackPosSec() + " paused=" + p.isPaused()
+                                        + " detail=" + p.describeState()));
+                            }
+                            else if ("devid".equals(act)) r = ms.deviceInfo();
+                            else if ("tick".equals(act)) r = ms.tickInfo();
+                            else if ("seek".equals(act)) {
+                                // v0.5.3：跳到指定秒，验证「播完自动续播」时跳到末尾前几秒
+                                long sec = 0;
+                                try { sec = Long.parseLong(q == null ? "" : q.trim()); } catch (Throwable ignore) {}
+                                MusicPlayer sp = MusicPlayer.I;
+                                if (sp != null) sp.seekTo(sec * 1000L);
+                                r = "seek to " + sec + "s";
+                            }
+                            else if ("autonext".equals(act)) {
+                                // v0.5.3：不依赖 ExoPlayer 结束回调，直接验证列表推进逻辑
+                                ms.autoNextOnEnd();
+                                r = "autoNextOnEnd called";
+                            }
+                            // v0.6.6：定点播放工具路径（与 self_media_seek/forward/backward/progress 同）
+                            else if ("tool_seek".equals(act)) r = ms.seekTo(q);
+                            else if ("tool_fwd".equals(act)) r = ms.seekBy(1, q);
+                            else if ("tool_back".equals(act)) r = ms.seekBy(-1, q);
+                            else if ("progress".equals(act)) r = ms.progressText();
+                            else r = "status: kind=" + ms.currentKind() + " title=" + ms.currentTitle()
+                                    + " list=" + ms.listEntries().size() + " " + ms.listTitle();
+                            Log.i(TAG, "DEBUG_MEDIA " + act + " => " + r);
+                        } catch (Throwable t) {
+                            Log.w(TAG, "DEBUG_MEDIA failed: " + t);
+                        }
+                    }
+                }, "debug-media").start();
+            }
+        }, new IntentFilter("cn.workbuddy.ldyb5app.DEBUG_MEDIA"));
+
         // ===== 其余装配全部丢给工作线程 =====
         if (!pipelineStarted) {
             pipelineStarted = true;
@@ -187,6 +354,11 @@ public class Ldyb5ClientService extends Service {
     // ================= 管线装配（工作线程） =================
 
     private void buildPipeline() {
+        // v0.5.4g：服务重启时主动把状态打回「唤醒引擎启动中」—— ScreenBus.state 是
+        // static，stopService 不会重置，重启后界面会残留上一轮的「待唤醒」，用户喊话
+        // 没回应。这里先复位，等 bus / KWS 真正就绪后再由各自回调切回「待唤醒」。
+        ScreenBus.setState("唤醒引擎启动中");
+        IslandOverlay.notifyState();
         // v0.3.52：先应用设置页的「唤醒灵敏度」档位，再解析 files/kwsthr|kwsscore
         // 调试 flag —— 保证 flag 文件仍能覆盖 UI 设置（与既有调试旋钮的优先级一致）。
         // threshold/score 只在 KwsEngine.init() 里读，所以必须在 startKwsAsync() 之前。
@@ -367,6 +539,9 @@ public class Ldyb5ClientService extends Service {
 
         mic = new AudioCapture();   // 先创建不启动，让 session 拿到非空引用
         session = new SessionController(this, mic, opus, player, null, ws);
+        // v0.5.4g：把 bus 唤醒（第 2 步已注册）的就绪状态补报给 session —— 哪怕
+        // KWS 后来拿不到麦，只要 bus 在，界面就显示「待唤醒」而非卡「启动中」。
+        session.setBusWakeReady(wakeup != null && wakeup.isRegistered());
 
         // ---- v0.3.0：设置中心启动应用 ----
         // 总开关关闭 → KWS 直接停喂（不烧那个核），会话也不会被唤醒拉起
@@ -774,6 +949,8 @@ public class Ldyb5ClientService extends Service {
         TvController.init(this);
         // ---- ldyb5 v0.3.50：设备 / 程序控制（MCP self_screen_* / self_exit_app / self_go_home）----
         DeviceController.init(this);
+        // ---- ldyb5 v0.4.0：MyXiaoZhi_MediaServer 接入（HTTP + 进度上报 + 歌词 tick）----
+        MediaServer.get(this);
         if (!new java.io.File(getFilesDir(), "screenui_off").exists()) {
             try {
                 java.lang.Process p = Runtime.getRuntime().exec(
@@ -1237,6 +1414,8 @@ public class Ldyb5ClientService extends Service {
         // v0.3.9：先摘悬浮窗再拆音频，防退出后图标残留
         IslandOverlay.stop();
         unregisterVolumeReceiver();
+        // v0.4.0：停媒体进度/歌词 tick 线程 + 结算正在播的进度
+        if (MediaServer.I != null) MediaServer.I.onDestroy();
         mainHandler.removeCallbacksAndMessages(null);
         if (mic != null) mic.stop();
         if (session != null) session.release(); // v1.2.15：解除媒体流静音兜底

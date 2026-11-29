@@ -19,7 +19,8 @@ public final class AppSettings {
     };
 
     private static final String KEY_CUE = "cue_on";               // 提示音
-    private static final String KEY_YIELD = "yield_music";        // 音乐为小智让路
+    private static final String KEY_YIELD = "yield_music";        // v0.4.3 更名：媒体播放让路（含酷我+媒体服务器）
+    private static final String KEY_YIELD_WAKE = "yield_on_wake"; // v0.4.3 子项：音乐为本人让路（唤醒即暂停，说完恢复）
     private static final String KEY_KWS_INTERRUPT = "kws_interrupt";   // v0.3.21：唤醒词打断（KWS 播放期常驻，命中即强制打断）
     private static final String KEY_KWS_SENS = "kws_sens";             // v0.3.52：KWS 灵敏度档位 0..4
 
@@ -38,6 +39,8 @@ public final class AppSettings {
     private static final String KEY_WAKE_SCREEN = "wake_screen";  // 唤醒亮屏
     private static final String KEY_VOICE_ON = "voice_on";        // 小智总开关
     private static final String KEY_IDLE60 = "idle60";            // 60s 空闲断开
+    // v0.4.6：连续对话开关（默认开=现状 TTS 说完自动续听；关=每轮对话说完即结束会话）
+    private static final String KEY_CONTINUOUS = "continuous_chat";
     private static final String KEY_WAKE_WORD = "wake_word";      // 自定义唤醒词
     private static final String KEY_OTA_URL = "ota_url_custom";   // 自定义服务器地址
     private static final String KEY_TOKEN_CUSTOM = "token_custom"; // 手动填的连接 token
@@ -56,8 +59,19 @@ public final class AppSettings {
     private static final String KEY_ISLAND_ALPHA = "island_alpha";   // v1.3.51：灵动岛透明度
     private static final String KEY_ISLAND_X = "island_x";           // v1.3.51：悬浮窗位置 px（-1=默认顶部居中）
     private static final String KEY_ISLAND_Y = "island_y";
+    // v0.5.4：自定义机器人外观开关（默认关 = 内置程序化机器人）
+    private static final String KEY_ISLAND_SKIN_ON = "island_skin_on";
+    private static final String KEY_ISLAND_IDLE_ALWAYS = "island_idle_always";     // v0.5.4e：待机常驻（待唤醒也显示，播待机动作）
+    private static final String KEY_ISLAND_VOICE_DRIVEN = "island_voice_driven";   // v0.5.4e：LISTENING 有人才聆听/无人待机
+    private static final String KEY_ISLAND_INTERACT = "island_interact";           // v0.5.4g：灵动岛可拖动+点击互动（默认关）
     private static final String KEY_STATS_ON = "stats_on";           // 设备状态行开关
     private static final String KEY_SRV_LISTEN = "srv_listen";       // v1.3.60：服务器接管拾音（唤醒词不上报）
+    // v0.4.0：媒体服务器 / 酷我总开关 / 歌词
+    private static final String KEY_KUWO_ON = "kuwo_on";             // 酷我音乐 MCP 总开关（默认开）
+    private static final String KEY_MEDIA_URL = "media_server_url";  // MyXiaoZhi_MediaServer 地址（空=未配置）
+    private static final String KEY_LRC_ON = "lyric_on";             // 歌词对话行显示（默认开）
+    // v0.5.0：Material Design 3 外观主题（false=深色，true=浅色）
+    private static final String KEY_MD3_LIGHT = "md3_light";
 
     /** 服务器两档：官方 / 自定义（KEY_OTA_URL），默认官方 */
     public static final int SRV_OFFICIAL = 0;
@@ -68,14 +82,52 @@ public final class AppSettings {
                 .getSharedPreferences(PREF, Context.MODE_PRIVATE);
     }
 
+    // ---------------- 外观主题（M3） ----------------
+
+    /** 默认深色 —— 音箱常亮屏用深色更耐看；浅色在设置里可一键切换。 */
+    public static boolean md3Light(Context c) {
+        return sp(c).getBoolean(KEY_MD3_LIGHT, false);
+    }
+
+    public static void setMd3Light(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_MD3_LIGHT, v).apply();
+    }
+
     // ---------------- 读 ----------------
 
     public static boolean cueOn(Context c) {
         return sp(c).getBoolean(KEY_CUE, true);
     }
 
+    /** v0.4.3：媒体播放让路（原「音乐为小智让路」）—— 覆盖酷我 + 媒体服务器音频 */
     public static boolean yieldMusic(Context c) {
         return sp(c).getBoolean(KEY_YIELD, true);
+    }
+
+    /**
+     * v0.4.3 子项：音乐为本人让路。
+     * 开启后「小智被唤醒」即暂停当前媒体播放，等小智说完自动续播；
+     * 用户在对话中手动停止/暂停的，不自动续播。
+     * 默认关（不改变现有「只在 TTS 期让路」的行为）。
+     */
+    public static boolean yieldOnWake(Context c) {
+        return sp(c).getBoolean(KEY_YIELD_WAKE, false);
+    }
+
+    public static void setYieldOnWake(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_YIELD_WAKE, v).apply();
+    }
+
+    /**
+     * v0.4.6：连续对话（默认开 = 现状：TTS 说完自动重发 listen start 续听，可连续接话）。
+     * 关闭后每轮对话一次性结束：TTS 播完即关会话回 IDLE，不再自动续听，需重新唤醒。
+     */
+    public static boolean continuousChat(Context c) {
+        return sp(c).getBoolean(KEY_CONTINUOUS, true);
+    }
+
+    public static void setContinuousChat(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_CONTINUOUS, v).apply();
     }
 
     /**
@@ -156,6 +208,36 @@ public final class AppSettings {
         return sp(c).getBoolean(KEY_ROOT_ON, true);
     }
 
+    // ---------------- v0.4.0：媒体服务器 / 酷我 / 歌词 ----------------
+
+    /** 酷我音乐 MCP 总开关（默认开）。关闭后 tools/list 不声明 self_kuwo_*，调用也被拒。 */
+    public static boolean kuwoOn(Context c) {
+        return sp(c).getBoolean(KEY_KUWO_ON, true);
+    }
+
+    public static void setKuwoOn(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_KUWO_ON, v).apply();
+    }
+
+    /** 媒体服务器基址，如 http://192.168.2.189:8100；空=未配置（电台仍用本地列表） */
+    public static String mediaServerUrl(Context c) {
+        return sp(c).getString(KEY_MEDIA_URL, "");
+    }
+
+    public static void setMediaServerUrl(Context c, String url) {
+        sp(c).edit().putString(KEY_MEDIA_URL,
+                url == null ? "" : url.trim()).apply();
+    }
+
+    /** 歌词对话行显示开关（默认开） */
+    public static boolean lyricOn(Context c) {
+        return sp(c).getBoolean(KEY_LRC_ON, true);
+    }
+
+    public static void setLyricOn(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_LRC_ON, v).apply();
+    }
+
     // v0.3.6：时钟区显示自定义 ----------------
 
     /** 时间字号 sp；0 = 自动（约 1/4 屏宽）。v0.3.9：钳制 16~160（160≈1/2 屏宽） */
@@ -167,11 +249,11 @@ public final class AppSettings {
         return Math.max(16f, Math.min(160f, v));
     }
 
-    /** 日期/天气字号 sp。v0.3.9：钳制 10~36 */
+    /** 日期/天气字号 sp。v0.5.0：M3 bodyMedium 默认 15，钳制 10~36 */
     public static float dateSize(Context c) {
-        float v = sp(c).getFloat(KEY_DATE_SIZE, 18f);
+        float v = sp(c).getFloat(KEY_DATE_SIZE, 15f);
         if (v <= 0f) {
-            return 18f;
+            return 15f;
         }
         return Math.max(10f, Math.min(36f, v));
     }
@@ -242,6 +324,42 @@ public final class AppSettings {
     /** 清除自定义位置 → 恢复默认顶部居中 */
     public static void clearIslandPos(Context c) {
         sp(c).edit().remove(KEY_ISLAND_X).remove(KEY_ISLAND_Y).apply();
+    }
+
+    /** v0.5.4：自定义机器人外观开关，默认关（用内置机器人） */
+    public static boolean islandSkinOn(Context c) {
+        return sp(c).getBoolean(KEY_ISLAND_SKIN_ON, false);
+    }
+
+    public static void setIslandSkinOn(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_ISLAND_SKIN_ON, v).apply();
+    }
+
+    /** v0.5.4e：待机常驻 —— 待唤醒/已退出也显示灵动岛并播待机动作，默认关 */
+    public static boolean islandIdleAlways(Context c) {
+        return sp(c).getBoolean(KEY_ISLAND_IDLE_ALWAYS, false);
+    }
+
+    public static void setIslandIdleAlways(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_ISLAND_IDLE_ALWAYS, v).apply();
+    }
+
+    /** v0.5.4e：人声驱动 —— LISTENING 有真人才做聆听动作、无人做待机动作，默认关 */
+    public static boolean islandVoiceDriven(Context c) {
+        return sp(c).getBoolean(KEY_ISLAND_VOICE_DRIVEN, false);
+    }
+
+    public static void setIslandVoiceDriven(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_ISLAND_VOICE_DRIVEN, v).apply();
+    }
+
+    /** v0.5.4g：灵动岛互动 —— 开启后悬浮窗可拖动、点击播互动动画，默认关 */
+    public static boolean islandInteract(Context c) {
+        return sp(c).getBoolean(KEY_ISLAND_INTERACT, false);
+    }
+
+    public static void setIslandInteract(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_ISLAND_INTERACT, v).apply();
     }
 
     public static void setTimeSize(Context c, float v) {

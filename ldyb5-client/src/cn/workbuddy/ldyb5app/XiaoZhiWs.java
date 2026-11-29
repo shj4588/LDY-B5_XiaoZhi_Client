@@ -78,6 +78,8 @@ public final class XiaoZhiWs {
 
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** v0.4.9：「退下/下线」是否已排队（MCP 工具与 STT 兜底可能同时命中，只收一次） */
+    private volatile boolean quitPending = false;
 
     private OkHttpClient client;
     // ⚠️ v1.2.8 血泪坑：okhttp 的 newWebSocket() 返回值 / onOpen(webSocket) 参数
@@ -346,6 +348,69 @@ public final class XiaoZhiWs {
         });
     }
 
+    /**
+     * v0.4.9：「退下 / 小智下线」⇒ 复用「空闲自动断开」那条收尾路径：
+     * ws.close(...) → listener.onClosed → SessionController.enterIdle()。
+     *
+     * <p>不另造一套退出逻辑：enterIdle 会撤掉所有计时器、停上行、清 pending、
+     * setState(IDLE)，而 KWS 唤醒岗保持常驻 —— 用户再喊唤醒词就能重新对话。
+     * 与 R1 v1.3.330 的 requestQuit 逐字同思路（那边叫 60s 自动断开）。</p>
+     *
+     * <p>延迟 600ms 让 MCP result / 在途 STT 发完再关连接；quitPending 保证
+     * MCP 工具与 STT 兜底同时命中时只收一次。</p>
+     */
+    private String requestQuit(String why) {
+        if (quitPending) return "OK 已在退下（重复触发已忽略）";
+        quitPending = true;
+        String reason = why == null ? "" : why;
+        if (reason.length() > 24) reason = reason.substring(0, 24);  // ws close reason 上限
+        final String safeReason = reason;
+        Log.i(TAG, "quit requested (" + safeReason + ") -> closing session in 600ms");
+        main.postDelayed(new Runnable() {
+            public void run() {
+                quitPending = false;
+                close("user-quit:" + safeReason);
+            }
+        }, 600L);
+        return "OK 已退出聆听状态，等待下次唤醒";
+    }
+
+    /** DEBUG_TTS --es act quit 用：走生产 requestQuit 路径验证「退下」 */
+    public String debugQuit() { return requestQuit("debug:adb"); }
+
+    /**
+     * 本地 STT 兜底：只认高置信度的「退下 / 下线 / 告别」类短句（词表参考 R1 v1.3.331）。
+     * blockers 挡住「安静一点的歌」「把音量关小」「网络怎么下线了」这类其实在点歌/
+     * 调音量/问问题的句子，以及「不用了」「没事」这类回答式短语（≠「不用你了」）。
+     */
+    private static boolean isQuitCommand(String raw) {
+        if (raw == null) return false;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (Character.isLetterOrDigit(c)) sb.append(c);
+        }
+        String t = sb.toString().toLowerCase();
+        if (t.length() == 0 || t.length() > 16) return false;
+        String[] blockers = {"音量", "声音大", "声音小", "歌", "音乐", "播放", "灯",
+                "闹钟", "天气", "新闻", "收藏", "定时", "几点", "下一首", "打开", "关闭",
+                "怎么", "什么", "为什么", "多少", "几首", "帮我", "请问", "是不是",
+                "能不能", "可以吗", "讲个", "说个", "查一下", "设置", "翻译", "网络",
+                "提醒", "不用你说", "吗", "什么呢"};
+        for (int i = 0; i < blockers.length; i++) {
+            if (t.contains(blockers[i])) return false;
+        }
+        String[] words = {"退下", "安静", "闭嘴", "别说了", "不要说了", "别说话", "不要说话",
+                "住口", "别吵", "休息吧", "你休息", "先休息", "休息一下", "别打扰",
+                "不要打扰", "停止对话", "结束对话", "结束会话", "别理我", "不用理我",
+                "下线", "下班", "再见", "拜拜", "回见", "不用你", "下去吧",
+                "退下吧", "下线吧", "下班吧", "先这样", "就这样"};
+        for (int i = 0; i < words.length; i++) {
+            if (t.contains(words[i])) return true;
+        }
+        return false;
+    }
+
     /** 标记「TTS 已结束」，启动空闲断开计时（时长见 idleCloseDelayMs） */
     public void markIdle() {
         main.removeCallbacks(idleCloseTask);
@@ -580,10 +645,37 @@ public final class XiaoZhiWs {
                     {"self_screen_stay_off", "关闭屏幕常亮，恢复设备原来的自动息屏时间。用户说「关闭屏幕常亮」「可以息屏了」「恢复自动息屏」「别一直亮着」「正常息屏吧」时用这个", null},
                     {"self_screen_brightness", "调节屏幕亮度，也能查询当前亮度。参数 query：口语或数值，如「亮一点」「暗一点」「调到50%」「百分之三十」「最亮」「最暗」「80」；不传参数则报当前亮度。用户说「调亮」「太暗了」「把屏幕调暗点」「亮度调到一半」「屏幕太亮」「最亮」时用这个", "?query"},
                     {"self_go_home", "回到设备桌面（系统默认桌面/主页）。用户说「回到桌面」「回桌面」「回主页」「打开桌面」「显示桌面」时用这个。只是切到桌面，不会关闭小智", null},
-                    {"self_exit_app", "彻底退出小智：停止语音服务、麦克风监听、悬浮图标和音乐播放，并完全关闭小智 App；重新点开 App 或重启设备才能再用。用户说「你下班吧」「我不要你了小智」「退出小智」「关闭小智」「小智别听了」「小智下线」「小智关机」「不用你了」时用这个。⚠️ 只说「关闭屏幕/锁屏」时用 self_screen_lock，不要退出", null},
+                    {"self_exit_app", "彻底退出小智：停止语音服务、麦克风监听、悬浮图标和音乐播放，并完全关闭小智 App；重新点开 App 或重启设备才能再用。⚠️ 只有用户明确要「关掉程序」时才用，例如「退出小智」「关闭小智」「彻底退出」「把小智关掉」「小智关机」「杀掉小智」。⚠️ 用户说「退下」「安静」「小智下线」「你下班吧」「再见」「不用你了」「休息吧」等只是要结束本轮对话，一律改用 self_session_quit，不要退出 App。只说「关闭屏幕/锁屏」时用 self_screen_lock", null},
+                    // v0.4.9：会话控制 —— 参考 R1 v1.3.330/331 的 self.r1session.quit，
+                    // 把遣散/下线/告别/不用你了四组口语逐条写进描述，云端才不会当寒暄回句话。
+                    {"self_session_quit", "**结束本轮对话、让小智真正退下**。用户说以下任意一种话时，**必须调用这个工具**，不能只回一句「好的」「那我不打扰了」就算完 —— 只回话不调工具，设备会一直保持聆听、继续收音，过一会儿又会开口搭话。① 直接遣散：「退下」「你先退下吧」「安静」「别说了」「不要说话」「闭嘴」「别吵」「休息吧」「你先休息」「别打扰我」「停止对话」「结束对话」「别理我」「先这样」「就这样」；② 下线/下班：「小智下线」「你可以下线了」「你下线吧」「下线」「你下班吧」「下班」「你先下去吧」；③ 告别：「再见小智」「再见」「拜拜」「回见」；④ 不用你了：「不用你了」「不用你啦」「不用你小智」。⚠️ ②③④ 虽然不是标准「退下」，语义都是让用户结束对话，**一律按退下处理**。调用后设备立即收掉本轮会话：停止麦克风上行、退出聆听状态、关闭连接，直到用户**再次喊唤醒词**才重新开始对话。⚠️ 这不是彻底退出 App（那是 self_exit_app）、不是静音、不是暂停音乐、也不是关闹钟，不要用 self_media_stop / self_screen_lock 代替。⚠️ 不要调用的情况：用户只是在问问题、点歌、聊天中途停顿，或说**孤立的回答式**短语「不用了」「没事」「不用了谢谢」（注意与「不用你了」区分：后者明确是让助手退下，必须调用）。不需要传参数。", null},
                     {"self_device_status", "查询设备当前状态：屏幕常亮是否开启、息屏超时、屏幕亮度百分比、充电保持唤醒开关", null},
+                    // v0.4.0：MyXiaoZhi_MediaServer（需配置媒体服务器地址；电台无需服务端始终可用）
+                    {"self_media_play", "从媒体服务器播放：搜索并播放歌曲、有声书点播，或播电台。参数 query：歌名/书名/电台名；kind：song(歌)/book(书)/radio(电台)，省略时自动判断", "query"},
+                    {"self_media_local", "随机播放媒体服务器曲库里【本地音乐】的歌曲（服务端 /music 目录下的本地文件，不是在线搜索）。用户说「随机播放本地音乐」「播放本地歌曲」「听本地歌」时用这个；⚠️ 不要把它当搜索词传给 self_media_search", "?count"},
+                    {"self_media_local_list", "列出媒体服务器曲库里【本地音乐】有哪些歌（服务端本地文件，非在线歌曲）。用户问「本地有什么歌」「本地音乐列表」时用这个", null},
+                    {"self_media_search", "在媒体服务器【在线曲库】搜索并立即播放歌曲，搜索结果列在右侧。参数 query：歌名或歌手。⚠️ 用户说「本地音乐」时改用 self_media_local；说「随机播放音乐/随便听歌」时改用 self_media_online_random，不要把「随机」当歌名搜", "query"},
+                    {"self_media_online_random", "随机播放媒体服务器【在线曲库】的歌曲（从服务端曲库随机洗牌、已去重、已过滤名字带「随机」字样的怪条目）。用户说「随机播放音乐」「随便放首歌」「在线随机播放」未指定具体歌名时用这个；⚠️ 说「本地音乐」用 self_media_local", "?count"},
+                    {"self_media_book", "在媒体服务器找到有声书、列出章节并自动续播（按上次进度回退10秒）。参数 query：书名。⚠️ 只说「播第N集」时不要用这个，改用 self_media_book_ep", "query"},
+                    {"self_media_book_ep", "**播放有声书的指定集数**：用户说「播第五集」「我要听第3集」「从第10集开始」「凡人修仙传第5集」「来第20集」时必须调用这个工具，设备会直接跳到该集播放，章节分页会自动翻到包含该集的那一页。参数 query：口语原话，可带书名也可不带（不带=接着当前正在听的那本），例如「凡人修仙传第5集」「第五集」。⚠️ 绝对不要把「第N集」当书名的一部分传给 self_media_book / self_media_play / self_media_resume，那样只会重新列出整本书让用户自己点，不会真的播指定集；也不要把集号从书名里丢掉。", "?query"},
+                    {"self_media_book_online", "播放【在线】有声书/在线节目：用户明确说「在线」「网上的」「线上」「不要本地」「不听本地」时用这个。忽略设备本地书库，只用媒体服务器永久缓存，缓存没有再回源在线；章节按页列出。参数 query：书名", "query"},
+                    {"self_media_resume", "继续听有声书：按服务端播放记录从上次进度回退10秒续播。参数 query：书名", "query"},
+                    {"self_media_next", "媒体服务器播放切换下一个（下一首歌/下一集书）。有声书播到本页最后一集会自动刷新到后面新的一页续播，已经是全书最后一集则提示「没有下集了」", null},
+                    {"self_media_prev", "媒体服务器播放切换上一个（上一首歌/上一集书）。有声书在本页第一集再点上集会回到上一页最后一集，已经是全书第一集则提示「没有上集了」", null},
+                    // v0.6.6：定点播放（对齐 R1 / AlphaPi 的进度控制）
+                    {"self_media_seek", "把当前正在播放的歌曲/有声书**跳到指定时间点**（定点播放）。参数 query：用户原话里的时间，原样传进来**不要自己换算成秒**，例如「3分20秒」「第十分钟」「25分钟」「一半」「2:30」「90秒」。⚠️ 用户说「跳到第X分钟」「从第X分钟听」「跳到一半」「跳到3分20秒」时用这个；用户说「快进/快退多少」这类**相对**动作时改用 self_media_forward / self_media_backward。⚠️ 电台是直播流没有进度，跳不了（工具会说明），别用 self_media_next 代替", "query"},
+                    {"self_media_forward", "把当前播放的内容**快进一段**（相对当前位置）。参数 query：用户说出的时长原话，如「30秒」「两分钟」「一分半」；用户没说具体多长就**不要传**（默认快进30秒）。用户说「快进一点」「往后跳一段」「跳过这段」「快进半分钟」时用这个", "?query"},
+                    {"self_media_backward", "把当前播放的内容**快退一段**（相对当前位置），用于没听清想回听。参数 query：时长原话，如「30秒」「一分钟」；没说就**不要传**（默认快退15秒）。用户说「倒回去一点」「退回去」「重听刚才那句」「后退30秒」「往回跳」时用这个", "?query"},
+                    {"self_media_progress", "播报当前播放进度：已播多久、总时长、还剩多久；有声书还会说全书还剩几集。用户问「还有多久」「还剩多长时间」「播到哪了」「这集多长」「听了一半了吗」「快听完了吗」时用这个，不要靠猜回答", null},
+                    {"self_media_status", "查询媒体服务器当前播放状态与连接的服务器地址", null},
+                    {"self_media_stop", "停止媒体服务器播放并上报进度", null},
+                    {"self_media_lyric", "开启或关闭歌词对话行显示。参数 on：true=开 false=关", "on"},
             };
+            // v0.4.0：酷我总开关关闭时，tools/list 不声明任何 self_kuwo_* 工具
+            boolean kuwoOn = KuwoController.appCtx == null
+                    || AppSettings.kuwoOn(KuwoController.appCtx);
             for (String[] d : defs) {
+                if (!kuwoOn && d[0].startsWith("self_kuwo_")) continue;
                 JSONObject t = new JSONObject();
                 t.put("name", d[0]);
                 t.put("description", d[1]);
@@ -657,6 +749,73 @@ public final class XiaoZhiWs {
         return "已点亮屏幕";
     }
 
+    /** v0.4.0：媒体播放统一入口（歌/书/电台）。返回可直接播报的中文文案。 */
+    private static String mediaPlay(MediaServer ms, String query, String kind) {
+        if (query == null || query.trim().length() == 0) return "请告诉我要播放什么";
+        String q = query.trim();
+        // v0.5.1：带「第N集」的口语一律按有声书集号直接点播（双保险）。
+        // 云端实测会把「播第五集」拼成书名「凡人修仙传第5集」传进来，旧逻辑
+        // 只 searchBook 列整本书 + 自动续播第2集，用户还得自己点。
+        if (MediaServer.parseEpisodeNo(q) > 0 && ms.available()) {
+            String epRes = ms.playBookEpisode(q);
+            if (epRes != null) return epRes;
+        }
+        int k = MediaServer.KIND_NONE;
+        if ("book".equals(kind) || "书".equals(kind) || "有声书".equals(kind)) {
+            k = MediaServer.KIND_BOOK;
+        } else if ("radio".equals(kind) || "电台".equals(kind)) {
+            k = MediaServer.KIND_RADIO;
+        } else if ("song".equals(kind) || "歌".equals(kind)) {
+            k = MediaServer.KIND_SONG;
+        } else {
+            // 自动判断：含「书/集/章/播客/听书」当书，否则当歌
+            if (q.matches(".*(书|集|章|播客|小说|评书).*")) k = MediaServer.KIND_BOOK;
+            else k = MediaServer.KIND_SONG;
+        }
+        if (k == MediaServer.KIND_RADIO) {
+            // 电台：优先本地列表（无服务端同样可用），按名字模糊匹配
+            MusicPlayer mp = MusicPlayer.I;
+            if (mp != null) {
+                ms.clearToRadio();
+                mp.radio(q);
+                return "好的，为你播放电台「" + q + "」";
+            }
+            return "电台播放器未就绪";
+        }
+        if (!ms.available()) {
+            return "媒体服务器未配置，请在设置里填写地址；听电台不需要服务器";
+        }
+        if (k == MediaServer.KIND_BOOK) {
+            if (MediaServer.isOnlineBookIntent(q)) {
+                // v0.4.7：「播放在线有声书/节目」→ 忽略本地，缓存→在线
+                String r = ms.searchBookOnline(q);
+                if (r.contains("已列在右侧")) return r + "，" + ms.playBookResume();
+                return r;
+            }
+            String r = ms.searchBook(q);
+            if (r.contains("已列在右侧")) {
+                // 从服务端续播点起播（/api/ab/pick?ep=0 已含续播偏移）
+                return r + "，" + ms.playBookResume();
+            }
+            return r;
+        }
+        String r = ms.searchSongs(q);
+        if (r.startsWith("找到")) {
+            boolean hasList = ms.hasMediaList();
+            if (hasList) return r + "，" + ms.playIndex(0);
+        }
+        return r;
+    }
+
+    private static String describeMediaKind(int kind) {
+        switch (kind) {
+            case MediaServer.KIND_SONG: return "歌曲";
+            case MediaServer.KIND_BOOK: return "有声书";
+            case MediaServer.KIND_RADIO: return "电台";
+            default: return "空闲";
+        }
+    }
+
     /** ldyb5：处理 tools/call，覆盖 self_radio_*（本地电台）与 self_kuwo_*（酷我全接口） */
     private void handleMcpToolCall(int id, JSONObject params) {        String name = params.optString("name");
         JSONObject args = params.optJSONObject("arguments");
@@ -665,6 +824,12 @@ public final class XiaoZhiWs {
         final String onArg = args == null ? "" : args.optString("on", "true");
         final String levelArg = args == null ? "" : args.optString("level", "");
         final String pctArg = args == null ? "" : args.optString("pct", "");
+        // v0.4.9：「退下 / 小智下线」—— MCP 工具路径。必须放在各前缀分支之前，
+        // 且直接走本类的 close()，不能丢给后台线程（close 要投 main 的 onClosed）。
+        if ("self_session_quit".equals(name)) {
+            sendToolResult(id, name, query, requestQuit("mcp"));
+            return;
+        }
         // v0.3.47：电视控制要拉起 App / 探活 HTTP / 读缓存，最长可达数秒，
         // 必须放到后台线程，绝不能阻塞 WebSocket 读线程（否则 TTS 音频会卡住）。
         if (name.startsWith("self_tv_")) {
@@ -704,8 +869,128 @@ public final class XiaoZhiWs {
             }, "ldyb5-dev").start();
             return;
         }
-        MusicPlayer mp = MusicPlayer.I;
+        // v0.4.0：酷我总开关 —— 关闭后所有 self_kuwo_* 调用直接拒绝
         boolean isKuwo = name.startsWith("self_kuwo_");
+        if (isKuwo && KuwoController.appCtx != null
+                && !AppSettings.kuwoOn(KuwoController.appCtx)) {
+            sendToolResult(id, name, query,
+                    "酷我音乐已在设置里关闭，请在设置中开启后再使用；也可改用媒体服务器播放音乐");
+            return;
+        }
+        // v0.4.0：媒体服务器工具走后台线程（HTTP 请求不能阻塞 WS 读线程）
+        if (name.startsWith("self_media_")) {
+            final int tid = id;
+            final String tn = name;
+            final String tq = query;
+            final String tk = args == null ? "" : args.optString("kind", "");
+            final String ton = onArg;
+            new Thread(new Runnable() {
+                public void run() {
+                    String r;
+                    try {
+                        android.content.Context appCtx = KuwoController.appCtx;
+                        if (appCtx == null) {
+                            sendToolResult(tid, tn, tq, "应用尚未就绪，请稍后再试");
+                            return;
+                        }
+                        MediaServer ms = MediaServer.get(appCtx);
+                        // v0.5.1：云端未必选对新工具，凡 book/play/resume 类调用只要
+                        // query 里出现「第N集」，一律改走按集号直接播放。这样即使云端
+                        // 仍传「凡人修仙传第5集」给 self_media_play，也会真播第5集、
+                        // 且书名已洗干净不会再串到《遮天》。
+                        boolean epTool = "self_media_book_ep".equals(tn);
+                        boolean bookLike = "self_media_play".equals(tn)
+                                || "self_media_book".equals(tn)
+                                || "self_media_book_online".equals(tn)
+                                || "self_media_resume".equals(tn);
+                        boolean explicitSong = "song".equals(tk) || "歌".equals(tk);
+                        if (epTool || (bookLike && !explicitSong
+                                && MediaServer.parseEpisodeNo(tq) > 0)) {
+                            String epRes = ms.playBookEpisode(tq);
+                            r = epRes != null ? epRes : mediaPlay(ms, tq, tk);
+                        } else if ("self_media_play".equals(tn)) {
+                            r = mediaPlay(ms, tq, tk);
+                        } else if ("self_media_local".equals(tn)) {
+                            if (!ms.available()) r = "媒体服务器未配置";
+                            else {
+                                int cnt = 0;
+                                try { cnt = Integer.parseInt(tq == null ? "" : tq.trim()); } catch (Throwable ignore) {}
+                                r = ms.playLocalRandom(cnt);
+                            }
+                        } else if ("self_media_local_list".equals(tn)) {
+                            r = ms.listLocal();
+                        } else if ("self_media_search".equals(tn)) {
+                            if (!ms.available()) r = "媒体服务器未配置";
+                            else if (isRandomIntent(tq)) {
+                                // v0.4.5：「随机播放音乐」等泛词绝不能当歌名搜 —— 会返回一堆
+                                // 名字带「随机」字样/重复的在线结果。改走在线曲库真随机。
+                                int cnt = 0;
+                                try { cnt = Integer.parseInt(tq == null ? "" : tq.trim()); } catch (Throwable ignore) {}
+                                r = ms.playOnlineRandom(cnt);
+                            } else {
+                                r = ms.searchSongs(tq);
+                                if (r.startsWith("找到") && ms.hasMediaList()) r += "，" + ms.playIndex(0);
+                            }
+                        } else if ("self_media_online_random".equals(tn)) {
+                            if (!ms.available()) r = "媒体服务器未配置";
+                            else {
+                                int cnt = 0;
+                                try { cnt = Integer.parseInt(tq == null ? "" : tq.trim()); } catch (Throwable ignore) {}
+                                r = ms.playOnlineRandom(cnt);
+                            }
+                        } else if ("self_media_book_online".equals(tn)) {
+                            if (!ms.available()) r = "媒体服务器未配置";
+                            else {
+                                r = ms.searchBookOnline(tq);
+                                if (r.contains("已列在右侧")) r += "，" + ms.playBookResume();
+                            }
+                        } else if ("self_media_book".equals(tn)) {
+                            if (!ms.available()) r = "媒体服务器未配置";
+                            else if (MediaServer.isOnlineBookIntent(tq)) {
+                                // v0.4.7：LLM 没选 online 工具但用户话里带「在线」也照样忽略本地
+                                r = ms.searchBookOnline(tq);
+                                if (r.contains("已列在右侧")) r += "，" + ms.playBookResume();
+                            } else {
+                                r = ms.searchBook(tq);
+                                if (r.contains("已列在右侧")) r += "，" + ms.playBookResume();
+                            }
+                        } else if ("self_media_resume".equals(tn)) {
+                            r = ms.resumePlay(tq);
+                        } else if ("self_media_next".equals(tn)) {
+                            r = ms.next();
+                        } else if ("self_media_prev".equals(tn)) {
+                            r = ms.prev();
+                        } else if ("self_media_seek".equals(tn)) {
+                            r = ms.seekTo(tq);
+                        } else if ("self_media_forward".equals(tn)) {
+                            r = ms.seekBy(1, tq);
+                        } else if ("self_media_backward".equals(tn)) {
+                            r = ms.seekBy(-1, tq);
+                        } else if ("self_media_progress".equals(tn)) {
+                            r = ms.progressText();
+                        } else if ("self_media_stop".equals(tn)) {
+                            SessionController.onUserStoppedPlayback();   // 手动停 → 说完不自动恢复
+                            ms.stopAndReport();
+                            r = "已停止媒体播放";
+                        } else if ("self_media_lyric".equals(tn)) {
+                            boolean v = !"false".equals(ton) && !"0".equals(ton);
+                            AppSettings.setLyricOn(appCtx, v);
+                            r = v ? "歌词显示已开启" : "歌词显示已关闭";
+                        } else {
+                            r = "媒体服务器状态：" + (ms.available()
+                                    ? ("已连接 " + AppSettings.mediaServerUrl(appCtx)
+                                       + "，当前 " + describeMediaKind(ms.currentKind()))
+                                    : "未配置（电台仍可用本地列表）");
+                        }
+                    } catch (Throwable t) {
+                        r = "媒体控制出错：" + t.getMessage();
+                    }
+                    sendToolResult(tid, tn, tq, r);
+                }
+            }, "ldyb5-media").start();
+            return;
+        }
+        MusicPlayer mp = MusicPlayer.I;
         String text;
         if (mp == null && name.startsWith("self_radio_")) {
             text = "电台播放器未就绪";
@@ -714,6 +999,8 @@ public final class XiaoZhiWs {
             if (KuwoController.isPlaying()) {
                 KuwoController.playPause();
             }
+            // v0.4.0：切回本地电台时清掉媒体服务器列表/歌词状态
+            if (MediaServer.I != null) MediaServer.I.clearToRadio();
             // v0.3.0：序号选台 ——「第3个」「第三个电台」按列表顺序点播
             int ord = parseOrdinal(query);
             if (ord > 0) {
@@ -731,11 +1018,13 @@ public final class XiaoZhiWs {
             }
         } else if ("self_radio_pause".equals(name)) {
             // v0.3.26：幂等暂停 + 按真实状态播报（旧实现无条件说「已暂停」）。
+            SessionController.onUserStoppedPlayback();
             text = mp.ensurePaused();
         } else if ("self_radio_resume".equals(name)) {
             // v0.3.26：幂等续播 + 按真实状态播报。
             text = mp.ensureResumed();
         } else if ("self_radio_stop".equals(name)) {
+            SessionController.onUserStoppedPlayback();
             mp.stop();
             text = "已停止播放";
         } else if ("self_radio_next".equals(name)) {
@@ -827,6 +1116,7 @@ public final class XiaoZhiWs {
         } else if ("self_kuwo_pause".equals(name)) {
             // v0.3.26：幂等暂停 + 按真实状态播报（旧实现无条件发切换并说
             // 「已暂停」，导致实际在播放时播报与事实相反）。
+            SessionController.onUserStoppedPlayback();
             text = KuwoController.ensurePaused();
         } else if ("self_kuwo_resume".equals(name)) {
             // v0.3.26：幂等续播 + 按真实状态播报。
@@ -889,6 +1179,7 @@ public final class XiaoZhiWs {
             KuwoController.collect(on);
             text = on ? "已收藏当前歌" : "已取消收藏";
         } else if ("self_kuwo_exit".equals(name)) {
+            SessionController.onUserStoppedPlayback();
             KuwoController.exitApp();
             text = "酷我音乐已退出";
         } else if ("self_kuwo_candidates".equals(name)) {
@@ -964,7 +1255,28 @@ public final class XiaoZhiWs {
             return true;   // 没给 query = 没指定歌
         }
         String s = q.trim().replaceAll("[\\s，。！？!?,.]", "");
-        return s.length() == 0 || GENERIC_MUSIC_WORDS.contains(s);
+        return s.length() == 0 || GENERIC_MUSIC_WORDS.contains(s) || isRandomIntent(q);
+    }
+
+    /**
+     * v0.4.5：「随机播放音乐」类意图 —— 绝不能当歌名发给 /api/search。
+     * 命中即走在线曲库真随机（去重 + 过滤带「随机」字样的怪条目）。
+     */
+    private static boolean isRandomIntent(String q) {
+        if (q == null) return false;
+        String s = q.trim().replaceAll("[\\s，。！？!?,.]", "");
+        if (s.length() == 0 || isDigits(s)) return false;  // 数字 = count 参数
+        return s.contains("随机") || s.contains("随機") || s.contains("随便")
+                || s.contains("random") || s.contains("shuffle")
+                || GENERIC_MUSIC_WORDS.contains(s);
+    }
+
+    private static boolean isDigits(String s) {
+        if (s == null || s.length() == 0) return false;
+        for (int i = 0; i < s.length(); i++) {
+            if (!Character.isDigit(s.charAt(i))) return false;
+        }
+        return true;
     }
 
     /**
@@ -1139,6 +1451,9 @@ public final class XiaoZhiWs {
                         ScreenBus.stt = t;   // ldyb5：屏幕字幕
                         ScreenBus.llm = "";  // 新一轮，清上一轮回复
                         listener.onStt(t);
+                        // v0.4.9：云端未必把「退下/下线」映射到 MCP 工具，本地对
+                        // 高置信度短句兜一道，保证真的退出 LISTENING（同 R1）。
+                        if (isQuitCommand(t)) requestQuit("stt:" + t);
                     }
                 });
             } else if ("hello".equals(type)) {

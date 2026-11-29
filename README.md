@@ -1,6 +1,6 @@
 # LDY-B5 小智客户端
 
-**V1.0.1 正式版** · 项目地址：<https://github.com/shj4588/LDY-B5_XiaoZhi_Client>
+**V1.0.2 正式版** · 项目地址：<https://github.com/shj4588/LDY-B5_XiaoZhi_Client>
 
 给 **中国移动「和家小荷」LDY-B5 带屏智能音箱**（携住酒店定制 flavor，MT8167 / Android 8.1.0 / API 27）用的「小智」语音客户端，包名 `cn.workbuddy.ldyb5app`。在原厂云知声四麦硬件通路上实现本地唤醒、WebSocket 语音对话、TTS 播放，并通过 MCP 让小智控制设备上的音乐、电视直播、屏幕与系统设置。
 
@@ -8,12 +8,24 @@
 
 ## 一、安装与版本说明
 
-- 安装包：`LDY-B5_XiaoZhi_Client_V1.0.1.apk`（`versionName=V1.0.1`，`versionCode=63`）。
+- 安装包：`LDY-B5_XiaoZhi_Client_V1.0.2.apk`（`versionName=V1.0.2`，`versionCode=72`）。
 - 系统要求：APK `minSdk=21` / `targetSdk=22`、`armeabi-v7a` 32 位；**实测开发设备为 LDY-B5（MT8167 / Android 8.1.0 / API 27）**。原厂四麦 HAL、MTK 背光节点、桌面与系统设置均按该机适配，其它设备不保证可用。
 - 权限：`RECORD_AUDIO`、`INTERNET`、`SYSTEM_ALERT_WINDOW`（灵动岛悬浮窗）、`RECEIVE_BOOT_COMPLETED`（开机自启）等；**Root 不是必需**，但不开 Root 会失去部分功能，见第四章。
 
 - **仿系统音量条**：固件本身砍掉了系统音量面板，本客户端在小智界面内/外按音量键都会弹出左侧仿系统音量竖条（含静音红斜杠），约 1.5s 后淡出。要让「已经是静音再按减键」也弹条，需在系统「设置 → 无障碍」里开启本应用的「小智音量条」服务；未开启时退回广播方案，仅音量真正变化时才弹条。
 - 首次启动后在小智设置里可改唤醒词、灵敏度、服务器地址；设置页标题右侧显示当前 APK 的版本号，页面底部是项目地址（可点击打开）。
+
+### V1.0.2 更新内容（相对 V1.0.1）
+
+- **可换桌宠外观（robot_skin 外观包）**：三种模式任选 —— PNG 部件拼装（默认机器人同款可动骨架）、GIF 整段（吃社区素材，如大肥鱼）、WebP 序列帧 zip 池（体积减半、载入快）。每个心情键（idle / speak / listen / think / happy / sad / drag / interact / music / book / radio）都可以配单文件或随机池，`loopPasses` 控制往复式动作每段循环几遍再随机换下一段。
+- **灵动岛玩法增强**：待机常驻显示（待唤醒也播待机小动作）、听人声才做聆听动作、可拖动 + 点击互动（被拎起 / 摸头互动动画）、大小与透明度实时调节。
+- **歌词面板 / 大时钟 / 自动连播**：播放页逐行歌词（双层窗口热区跟手）、大时钟待机界面、歌曲/节目自动连播。
+- **真实播放判定**：暂停状态不再放桌宠媒体动画；音乐/电台/有声书的媒体让路开关做了父子联动（父关→子关+置灰）。
+- **定点播放**：`TimeSpeech` 本地解析口语时间（「三分二十秒」「一个半小时」「一半」），配合 `self_media_seek` / `self_media_progress`。
+- **MCP 工具 44 → 63 个**：新增有声书指定集数（`self_media_book_ep`）、在线搜书、歌词、本地媒体列表、电视源切换、「退下/小智下线」等。
+- **设备 ID 规范化**：统一取 `/sys/class/net/wlan0/address`（真实 WiFi MAC），不再用 Android 6+ 占位 MAC，多台设备不会撞 ID。
+- **设置页 Material 3 改版** + 媒体服务器接入层 `MediaServer`（播放历史/续播上报）。
+- 稳定性：外观包懒解码（冷启动 114 段不再阻塞主线程触发 ANR）、ExoPlayer 暂停/恢复状态机修复等。
 
 ### 适用设备
 
@@ -30,26 +42,18 @@
 | 原厂语音 | `com.unisound.aios.pandora.clock` + `com.cmcc.jarvis.tcplib`（中国移动 Jarvis 云） |
 | 背光 | MTK `/sys/class/leds/lcd-backlight` |
 
-### 双轨版本号
+### 版本号与构建
 
-本项目有两条版本线，**共用同一份代码、同一个 `versionCode`**，只是 `versionName` 不同：
-
-| 版本线 | versionName | 用途 |
-|---|---|---|
-| 内测版 | `0.3.x-ldyb5`（保持 `0.` 开头） | 主线日常迭代，设备上的开发版 |
-| 正式版 | `V1.0.x` | 对外发布，即本目录里的 APK |
-
-两者 `versionCode` 相同（本版为 63），因此可以**直接互相覆盖安装**，不会出现「正式版 versionCode 更高、内测版装不回去」的降级问题。设置页显示的是 APK 自身的真实 `versionName`，不会写死在代码里。
+自 V1.0.2 起，主线源码的 `AndroidManifest.xml` 直接携带正式版版本号（`versionName=V1.0.2` / `versionCode=72`），设置页标题右侧显示的就是 APK 自身的真实 `versionName`（不写死在代码里）。
 
 构建方式（项目根目录）：
 
 ```bash
-bash build-win.sh v0.3.59-ldyb5          # 内测版：直接用 AndroidManifest.xml 的 0.x
-bash build-win.sh V1.0.1 V1.0.1         # 正式版：第 2 个参数覆盖 versionName
-bash build-win.sh V1.0.1 V1.0.1 101     # 第 3 个参数可另指定 versionCode
+bash build-win.sh V1.0.2          # 正式版：直接用 manifest 里的 V1.0.2
+bash build-win.sh dev-xxx 0.9.9-ldyb5   # 内测版：第 2 个参数覆盖 versionName（第 3 个参数可另指定 versionCode）
 ```
 
-正式版构建时脚本会复制一份 manifest 只替换版本号，**主线源码里的内测版本号不受影响**。
+要打内测版时，脚本会复制一份 manifest 只替换版本号，**主线源码里的正式版版本号不受影响**。
 
 ---
 
@@ -108,7 +112,7 @@ TTS 播放侧另有一条抗抖动链路：软件起播水位 **600 ms**（`0.3.
 
 ---
 
-## 三、全部可用 MCP 工具（44 个）
+## 三、全部可用 MCP 工具（63 个）
 
 工具表在 `XiaoZhiWs.sendMcpToolsResult()` 一处注册，通过 MCP `tools/list` 上报给小智服务端；`tools/call` 由客户端本地执行。**所有参数在 `inputSchema` 里都是 `string` 类型**，取值范围/枚举只写在 description 文本里；下表中 `?` 前缀表示可选参数。
 
@@ -227,7 +231,7 @@ TTS 播放侧另有一条抗抖动链路：软件起播水位 **600 ms**（`0.3.
 
 ### 4.4 不开 Root 仍完全可用
 
-语音主链路全部（AudioRecord / 四麦 HAL / KWS 唤醒 / opus 上下行 / TTS / 整套回声闸门）、44 个 MCP 工具的注册与分发、本地电台全部 9 个工具、音量、绝大多数酷我控制、点亮屏幕、回桌面、退出小智、状态查询、电视的频道表读取与 deeplink 切台、开机自启、天气 / 时钟 / 灵动岛 / 设置页等所有 UI。
+语音主链路全部（AudioRecord / 四麦 HAL / KWS 唤醒 / opus 上下行 / TTS / 整套回声闸门）、63 个 MCP 工具的注册与分发、本地电台全部 9 个工具、音量、绝大多数酷我控制、点亮屏幕、回桌面、退出小智、状态查询、电视的频道表读取与 deeplink 切台、开机自启、天气 / 时钟 / 灵动岛 / 设置页等所有 UI。
 
 ---
 
@@ -236,7 +240,7 @@ TTS 播放侧另有一条抗抖动链路：软件起播水位 **600 ms**（`0.3.
 Windows 纯本地构建（无需 WSL / Gradle）：`build-win.sh` 依次做 `aapt2 compile+link` → `javac`(JDK17, source/target 8) → `D8` → Python 合入 `classes.dex` 与 `jniLibs/*.so` → `jarsigner` 签名。工具链在 `build/wintools/`。
 
 ```bash
-bash build-win.sh V1.0.1 V1.0.1
+bash build-win.sh V1.0.2
 ```
 
 第三方依赖以 jar 形式放在 `libs/`（sherpa-onnx、okhttp、media3/exoplayer、guava 等），native 库在 `jniLibs/armeabi-v7a/`（四麦 HAL JNI、sherpa-onnx JNI、opus、tinyalsa 等）。
@@ -251,7 +255,7 @@ bash build-win.sh V1.0.1 V1.0.1
 
 ## 七、从源码构建
 
-本仓库的 `ldyb5-client/` 子目录就是完整的可构建源码（与发布版同源，`versionCode=63`），已自带构建工具链，**无需 WSL / Gradle / Android Studio**。这份源码已实测可独立重建出与根目录 `LDY-B5_XiaoZhi_Client_V1.0.1.apk` 完全一致的安装包（校验字节数一致）。
+本仓库的 `ldyb5-client/` 子目录就是完整的可构建源码（与发布版同源，`versionCode=72`），已自带构建工具链，**无需 WSL / Gradle / Android Studio**。这份源码已实测可独立重建出与根目录 `LDY-B5_XiaoZhi_Client_V1.0.2.apk` 完全一致的安装包（校验字节数一致）。
 
 ### 7.1 环境依赖（已在本机验证通过）
 
@@ -264,9 +268,9 @@ bash build-win.sh V1.0.1 V1.0.1
 
 ```bash
 cd ldyb5-client
-bash build-win.sh V1.0.1 V1.0.1 63   # 正式版：输出 ldyb5-client-V1.0.1.apk（versionCode=63 / versionName=V1.0.1）
-# 内测版（主线 dev 树，其 manifest 自带 0.x 版本号，如 0.3.61-ldyb5）：直接 build-win.sh <版本号> 即可
-# 本发布源码包的 manifest 已是 V1.0.1，若要打内测版，先把 manifest 的 versionName 改成 0.x 再构建
+bash build-win.sh V1.0.2   # 正式版：输出 ldyb5-client-V1.0.2.apk（versionCode=72 / versionName=V1.0.2，manifest 已自带）
+# 内测版：第 2 个参数覆盖 versionName，如 bash build-win.sh dev-x 0.9.9-ldyb5（第 3 个参数可另指定 versionCode）
+# 若要把主线源码改回内测版本号，直接改 ldyb5-client/AndroidManifest.xml 的 versionName 即可
 ```
 
 流程：aapt2 编译资源并 link（注入 assets）→ javac 编译全部源码 + genstub + aapt2 生成的 R.java（source/target 8）→ D8 把 classes 与依赖 jar 转 dex → Python 把 `classes.dex` 和 `jniLibs/armeabi-v7a/*.so` 合回 apk → jarsigner 用 `debug.keystore` 签名，输出 `ldyb5-client-<版本号>.apk`。

@@ -31,6 +31,14 @@ public final class ScreenBus {
     /** UI 轮询 tick 计数（MusicPlayer 状态变化时 +1，UI 见到变化才刷新列表） */
     public static volatile int musicTick = 0;
 
+    // v0.4.0：媒体服务器（歌单/书集）列表 + 歌词对话行
+    /** 媒体源变化时 +1，ScreenUI 据此重画右栏 */
+    public static volatile int mediaTick = 0;
+    /** 当前媒体标题（右栏高亮用） */
+    public static volatile String mediaTitle = null;
+    /** 当前歌词行（null=无歌词）；ScreenUI 变化时追加 ♪ 对话行 */
+    public static volatile String lyricLine = null;
+
     public static void setState(String s) {
         state = s;
     }

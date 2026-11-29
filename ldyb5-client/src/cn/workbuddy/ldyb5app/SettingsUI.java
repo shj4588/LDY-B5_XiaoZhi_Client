@@ -37,12 +37,19 @@ import java.io.OutputStream;
  */
 public class SettingsUI extends Activity {
 
-    private static final int C_BG = 0xFF16222C;
-    private static final int C_CARD = 0xFF1E2E3A;
-    private static final int C_ACCENT = 0xFFF7CF4E;
-    private static final int C_TEXT = 0xFFFFFFFF;
-    private static final int C_SUB = 0xFFCDE9F2;
-    private static final int C_BTN = 0xFF616161;
+    private static int C_BG, C_CARD, C_ACCENT, C_TEXT, C_SUB, C_BTN;
+    /** v0.5.0：M3 色板快照，由 applyPalette() 注入到上面的兼容常量 */
+    private Md3.Palette pal;
+
+    private void applyPalette() {
+        pal = Md3.of(this);
+        C_BG = pal.surface;
+        C_CARD = pal.surfaceContainerLow;
+        C_ACCENT = pal.primary;
+        C_TEXT = pal.onSurface;
+        C_SUB = pal.onSurfaceVariant;
+        C_BTN = pal.secondaryContainer;
+    }
 
     private static final int REQ_RADIO_JSON = 41;
 
@@ -53,6 +60,7 @@ public class SettingsUI extends Activity {
     private EditText tokenBox;
     private EditText wakeBox;
     private EditText wxBox;   // v0.3.6：天气手动位置
+    private EditText mediaUrlBox;  // v0.4.0：媒体服务器地址
     // v0.3.9：字号改拖动条、颜色改可视化色块
     private SeekBar timeSizeBar;
     private CheckBox timeAutoBox;
@@ -75,8 +83,9 @@ public class SettingsUI extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        setTheme(android.R.style.Theme_Material_NoActionBar);
+        setTheme(Md3.theme(this));
         super.onCreate(savedInstanceState);
+        applyPalette();   // v0.5.0：M3 色板注入
         // v0.3.3：进设置不自动弹软键盘（首个 EditText 抢焦点导致）
         getWindow().setSoftInputMode(
                 android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -93,18 +102,23 @@ public class SettingsUI extends Activity {
     private LinearLayout row(String label, String sub) {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.VERTICAL);
-        r.setBackgroundColor(C_CARD);
-        r.setPadding(12 * dp1, 7 * dp1, 12 * dp1, 7 * dp1);
+        // v0.5.0：M3 filled card 行 + 行间 6dp 间距
+        r.setBackground(Md3.card(this, pal));
+        r.setPadding(Md3.dp(this, 16), Md3.dp(this, 12), Md3.dp(this, 16), Md3.dp(this, 12));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = Md3.dp(this, 6);
+        r.setLayoutParams(rlp);
         TextView t = new TextView(this);
         t.setText(label);
         t.setTextColor(C_TEXT);
-        t.setTextSize(16);
+        Md3.type(t, Md3.TITLE_S);
         r.addView(t);
         if (sub != null) {
             TextView s = new TextView(this);
             s.setText(sub);
             s.setTextColor(C_SUB);
-            s.setTextSize(12);
+            Md3.type(s, Md3.BODY_S);
             r.addView(s);
         }
         return r;
@@ -122,8 +136,12 @@ public class SettingsUI extends Activity {
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.setGravity(Gravity.CENTER_VERTICAL);
-        row2.setBackgroundColor(C_CARD);
-        row2.setPadding(12 * dp1, 7 * dp1, 12 * dp1, 7 * dp1);
+        row2.setBackground(Md3.card(this, pal));
+        row2.setPadding(Md3.dp(this, 16), Md3.dp(this, 12), Md3.dp(this, 16), Md3.dp(this, 12));
+        LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r2lp.bottomMargin = Md3.dp(this, 6);
+        row2.setLayoutParams(r2lp);
         LinearLayout textWrap = new LinearLayout(this);
         textWrap.setOrientation(LinearLayout.VERTICAL);
         textWrap.setLayoutParams(new LinearLayout.LayoutParams(
@@ -138,12 +156,37 @@ public class SettingsUI extends Activity {
         return row2;
     }
 
+    /** v0.6.9：withSwitch 重载，把内部的 Switch 通过 out[0] 回传（row2 最后一个 child 就是 sw），便于父子开关联动 */
+    private LinearLayout withSwitch(LinearLayout r, boolean on,
+                                    CompoundButton.OnCheckedChangeListener l, Switch[] out) {
+        LinearLayout row = withSwitch(r, on, l);
+        if (out != null && out.length > 0 && row.getChildCount() > 0) {
+            View last = row.getChildAt(row.getChildCount() - 1);
+            if (last instanceof Switch) out[0] = (Switch) last;
+        }
+        return row;
+    }
+
+    /** v0.6.9：媒体让路小项整行置灰/恢复（textWrap 内 child[0]=标题 C_TEXT，child[1]=副标题 C_SUB） */
+    private void setYieldSubGray(LinearLayout row, boolean gray) {
+        if (row == null || row.getChildCount() == 0) return;
+        View tw = row.getChildAt(0); // textWrap
+        if (tw instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) tw;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View c = vg.getChildAt(i);
+                if (c instanceof TextView) {
+                    ((TextView) c).setTextColor(gray ? 0xFF9E9E9E : (i == 0 ? C_TEXT : C_SUB));
+                }
+            }
+        }
+    }
+
     private TextView section(String s) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextColor(C_ACCENT);
-        t.setTextSize(14);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
+        Md3.type(t, Md3.LABEL_L);
         t.setPadding(12 * dp1, 10 * dp1, 12 * dp1, 4 * dp1);
         return t;
     }
@@ -151,10 +194,9 @@ public class SettingsUI extends Activity {
     private Button btn(String label, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(label);
-        b.setTextColor(C_TEXT);
-        b.setTextSize(14);
-        b.setAllCaps(false);
-        b.setBackgroundColor(C_BTN);
+        Md3.styleButton(b, this, pal, Md3.TONAL);
+        b.setPadding(Md3.dp(this, 12), Md3.dp(this, 9),
+                Md3.dp(this, 12), Md3.dp(this, 9));
         b.setOnClickListener(l);
         return b;
     }
@@ -174,8 +216,7 @@ public class SettingsUI extends Activity {
         TextView title = new TextView(this);
         title.setText("⚙ 小智设置");
         title.setTextColor(C_ACCENT);
-        title.setTextSize(20);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
+        Md3.type(title, Md3.TITLE_L);
         head.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         // V1.0.1：版本号紧贴「小智设置」标题右侧，直接读 APK 自身 versionName。
@@ -183,7 +224,7 @@ public class SettingsUI extends Activity {
         TextView ver = new TextView(this);
         ver.setText(versionLabel());
         ver.setTextColor(C_SUB);
-        ver.setTextSize(12);
+        Md3.type(ver, Md3.BODY_S);
         ver.setPadding(8 * dp1, 0, 0, 0);
         head.addView(ver, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -197,6 +238,34 @@ public class SettingsUI extends Activity {
         }), new LinearLayout.LayoutParams(120, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(head, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ---------------- 外观（M3） ----------------
+        root.addView(section("外观"));
+        root.addView(withSwitch(row("浅色外观",
+                        "Material Design 3 双主题：关闭=深色（默认，适合常亮屏）；开启=浅色。"
+                                + "切换后界面立即重建，主界面返回时自动跟随"),
+                AppSettings.md3Light(this),
+                new CompoundButton.OnCheckedChangeListener() {
+                    public void onCheckedChanged(CompoundButton b, boolean v) {
+                        AppSettings.setMd3Light(SettingsUI.this, v);
+                        recreate();
+                    }
+                }));
+
+        // v0.5.0：老版本可能存了很大的自定义时钟字号（如 160sp），会把 M3 布局撑坏。
+        // 给一个一键回到 M3 字阶的入口，仍保留用户在「显示」里自由调整的权利。
+        LinearLayout fontRow = row("恢复 M3 推荐字号",
+                "把时间/日期字号重置为 M3 字阶（时间自动、日期 15sp）；"
+                        + "时间字号会联动对话记录标题，「待唤醒」状态大字固定不随之变化");
+        fontRow.addView(btn("恢复推荐字号", new View.OnClickListener() {
+            public void onClick(View v) {
+                AppSettings.setTimeSize(SettingsUI.this, 0f);
+                AppSettings.setDateSize(SettingsUI.this, 15f);
+                toast("已恢复 M3 推荐字号，返回主界面生效");
+            }
+        }), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(fontRow);
 
         // ---------------- 语音 ----------------
         root.addView(section("语音"));
@@ -247,13 +316,67 @@ public class SettingsUI extends Activity {
                     }
                 }));
 
-        // 音乐让路
-        root.addView(withSwitch(row("音乐为小智让路",
-                        "小智说话时暂停酷我音乐，说完自动恢复"),
+        // v0.4.6：连续对话开关（放在媒体播放让路上方）
+        root.addView(withSwitch(row("连续对话",
+                        "开启：小智说完自动继续聆听，可直接接着说话（现状）。"
+                                + "关闭：每轮对话说完即结束，需重新喊唤醒词"),
+                AppSettings.continuousChat(this),
+                new CompoundButton.OnCheckedChangeListener() {
+                    public void onCheckedChanged(CompoundButton b, boolean v) {
+                        AppSettings.setContinuousChat(SettingsUI.this, v);
+                    }
+                }));
+
+        // v0.4.3：媒体播放让路（原「音乐为小智让路」）—— 范围扩到媒体服务器音频
+        // v0.6.9：作为父开关 —— 关闭时把子项「音乐为本人让路」强制关闭 + 置灰不可点
+        final Switch[] yieldSubSwRef = new Switch[1];
+        final LinearLayout[] yieldSubRowRef = new LinearLayout[1];
+        root.addView(withSwitch(row("媒体播放让路",
+                        "小智说话时暂停酷我音乐、媒体服务器的歌/有声书/电台，说完自动恢复"),
                 AppSettings.yieldMusic(this),
                 new CompoundButton.OnCheckedChangeListener() {
                     public void onCheckedChanged(CompoundButton b, boolean v) {
                         AppSettings.setYieldMusic(SettingsUI.this, v);
+                        // 父关闭 -> 子项也关闭并置灰；父开启 -> 子项恢复可点（保留用户原值）
+                        Switch sub = yieldSubSwRef[0];
+                        if (sub != null) {
+                            sub.setEnabled(v);
+                            if (!v && sub.isChecked()) sub.setChecked(false);
+                            setYieldSubGray(yieldSubRowRef[0], !v);
+                            if (!v) AppSettings.setYieldOnWake(SettingsUI.this, false);
+                        }
+                    }
+                }));
+
+        // v0.4.3 子项：音乐为本人让路（唤醒即暂停，等小智说完再续播）
+        LinearLayout yieldSubRow = withSwitch(row("　└ 音乐为本人让路",
+                        "唤醒小智就暂停播放，等小智说完自动续播；对话中手动停播/切歌的不会恢复"),
+                AppSettings.yieldOnWake(this),
+                new CompoundButton.OnCheckedChangeListener() {
+                    public void onCheckedChanged(CompoundButton b, boolean v) {
+                        AppSettings.setYieldOnWake(SettingsUI.this, v);
+                    }
+                }, yieldSubSwRef);
+        root.addView(yieldSubRow);
+        yieldSubRowRef[0] = yieldSubRow;
+        // 进页面时按父开关当前态初始化子项：父关则子项关 + 置灰不可点
+        boolean yieldMasterOn = AppSettings.yieldMusic(this);
+        yieldSubSwRef[0].setEnabled(yieldMasterOn);
+        if (!yieldMasterOn && yieldSubSwRef[0].isChecked()) {
+            yieldSubSwRef[0].setChecked(false);
+            AppSettings.setYieldOnWake(SettingsUI.this, false);
+        }
+        setYieldSubGray(yieldSubRow, !yieldMasterOn);
+
+        // v0.4.0：酷我音乐总开关 —— 关闭后 17 个 self_kuwo_* 工具从工具列表隐藏且调用被拒
+        root.addView(withSwitch(row("酷我音乐（语音控制）",
+                        "关闭后小智不再调用设备上的酷我 App：相关语音工具会隐藏。"
+                                + "关闭不影响本地电台，也不影响媒体服务器播放"),
+                AppSettings.kuwoOn(this),
+                new CompoundButton.OnCheckedChangeListener() {
+                    public void onCheckedChanged(CompoundButton b, boolean v) {
+                        AppSettings.setKuwoOn(SettingsUI.this, v);
+                        toast(v ? "已开启酷我语音控制" : "已关闭酷我语音控制（工具已隐藏）");
                     }
                 }));
 
@@ -430,6 +553,39 @@ public class SettingsUI extends Activity {
         }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // v0.4.0：媒体服务器（MyXiaoZhi_MediaServer）—— 歌单/有声书/歌词/进度同步都靠它；
+        // 留空则只用本地电台（听电台不需要服务器）。
+        root.addView(section("媒体服务器（音乐 / 有声书 / 歌词 / 进度同步）"));
+        LinearLayout mediaRow = row("媒体服务器地址",
+                "填 MyXiaoZhi_MediaServer 地址，如 http://192.168.2.189:8100；"
+                        + "留空则只用本地电台，听电台不需要服务器");
+        mediaUrlBox = new EditText(this);
+        mediaUrlBox.setSingleLine();
+        mediaUrlBox.setTextColor(C_TEXT);
+        mediaUrlBox.setHintTextColor(0xFF9AB8C4);
+        mediaUrlBox.setHint("http://192.168.2.189:8100");
+        mediaUrlBox.setText(AppSettings.mediaServerUrl(this));
+        mediaUrlBox.setTextSize(13);
+        mediaRow.addView(mediaUrlBox);
+        root.addView(mediaRow);
+        root.addView(btn("保存媒体服务器地址", new View.OnClickListener() {
+            public void onClick(View v) {
+                AppSettings.setMediaServerUrl(SettingsUI.this,
+                        mediaUrlBox.getText().toString());
+                toast("媒体服务器地址已保存（即时生效）");
+            }
+        }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 歌词开关
+        root.addView(withSwitch(row("歌词显示",
+                        "有歌词时在小智对话框里逐行显示 ♪ 歌词（服务端洛雪源）"),
+                AppSettings.lyricOn(this),
+                new CompoundButton.OnCheckedChangeListener() {
+                    public void onCheckedChanged(CompoundButton b, boolean v) {
+                        AppSettings.setLyricOn(SettingsUI.this, v);
+                    }
+                }));
+
         // ---------------- 天气 ----------------
         root.addView(section("天气（主界面点日期天气行可看未来几天预报）"));
 
@@ -475,12 +631,74 @@ public class SettingsUI extends Activity {
                     }
                 }));
 
+        // v0.5.4：自定义机器人外观 —— 未开启 / 目录为空 / 加载失败一律回退默认。
+        // 外观包放 app 专属外部目录（无需存储权限），重启应用自动替换。
+        final String skinDir = RobotSkin.skinDirPath(this);
+        final String skinHint = "\n放入 face.png（可选眼/嘴/天线 PNG 与 skin.json），重启应用生效";
+        final LinearLayout skinRow = row("自定义机器人外观",
+                "外观目录：" + skinDir + "\n" + IslandOverlay.skinStatus() + skinHint);
+        final TextView skinSub = (TextView) skinRow.getChildAt(1);
+        root.addView(withSwitch(skinRow, AppSettings.islandSkinOn(this),
+                new CompoundButton.OnCheckedChangeListener() {
+                    public void onCheckedChanged(CompoundButton b, boolean v) {
+                        AppSettings.setIslandSkinOn(SettingsUI.this, v);
+                        IslandOverlay.reloadSkin(SettingsUI.this);
+                        skinSub.setText("外观目录：" + skinDir + "\n"
+                                + IslandOverlay.skinStatus() + skinHint);
+                    }
+                }));
+        LinearLayout reloadRow = row("重新加载外观",
+                "改完目录里的文件点这里即可生效，不用重启应用");
+        reloadRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                IslandOverlay.reloadSkin(SettingsUI.this);
+                skinSub.setText("外观目录：" + skinDir + "\n"
+                        + IslandOverlay.skinStatus() + skinHint);
+                Toast.makeText(SettingsUI.this, IslandOverlay.skinStatus(),
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        root.addView(reloadRow);
+
+        // v0.5.4e：待机常驻 —— 待唤醒也显示灵动岛，播待机随机动作池
+        root.addView(withSwitch(row("待机常驻显示",
+                "开启后待唤醒时也显示小智，播待机小动作（吃白饭/玩魔方/跳舞…）；静音仍隐藏"),
+                AppSettings.islandIdleAlways(this),
+                new CompoundButton.OnCheckedChangeListener() {
+                    public void onCheckedChanged(CompoundButton b, boolean v) {
+                        AppSettings.setIslandIdleAlways(SettingsUI.this, v);
+                        IslandOverlay.refreshNow();
+                    }
+                }));
+
+        // v0.5.4e：人声驱动 —— LISTENING 有真人才做聆听动作，没声音做待机动作
+        root.addView(withSwitch(row("听人声才做聆听动作",
+                "开启后：听到你说话才做「聆听」动作，没声音时做待机小动作"),
+                AppSettings.islandVoiceDriven(this),
+                new CompoundButton.OnCheckedChangeListener() {
+                    public void onCheckedChanged(CompoundButton b, boolean v) {
+                        AppSettings.setIslandVoiceDriven(SettingsUI.this, v);
+                        IslandOverlay.refreshNow();
+                    }
+                }));
+
+        // v0.5.4g：灵动岛互动 —— 开启后平时也能拖动大肥鱼、点击播互动动画
+        root.addView(withSwitch(row("灵动岛可拖动/点击互动",
+                "开启后可直接拖动大肥鱼；点它一下会播一段互动动画（需外观包带 interact 动画）"),
+                AppSettings.islandInteract(this),
+                new CompoundButton.OnCheckedChangeListener() {
+                    public void onCheckedChanged(CompoundButton b, boolean v) {
+                        AppSettings.setIslandInteract(SettingsUI.this, v);
+                        IslandOverlay.setInteract(v);
+                    }
+                }));
+
         // v0.3.10：灵动岛大小 —— 拖动条 48~192dp，拖动时悬浮窗实时预览
         final int curI = AppSettings.islandSize(this);
         LinearLayout islandRow = new LinearLayout(this);
         islandRow.setOrientation(LinearLayout.HORIZONTAL);
         islandRow.setGravity(Gravity.CENTER_VERTICAL);
-        islandRow.setBackgroundColor(C_CARD);
+        islandRow.setBackground(Md3.card(this, pal));
         islandRow.setPadding(12 * dp1, 7 * dp1, 12 * dp1, 7 * dp1);
         TextView islandLb = new TextView(this);
         islandLb.setText("大小");
@@ -491,13 +709,17 @@ public class SettingsUI extends Activity {
         islandVal.setTextColor(C_SUB);
         islandVal.setTextSize(14);
         SeekBar islandBar = new SeekBar(this);
+        Md3.tintSeek(islandBar, pal);
         islandBar.setMax(144);              // progress+48 = dp，范围 48~192
         islandBar.setProgress(curI - 48);
         islandRow.addView(islandLb);
         islandRow.addView(islandBar, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         islandRow.addView(islandVal);
-        root.addView(islandRow);
+        LinearLayout.LayoutParams islandLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        islandLp.bottomMargin = Md3.dp(this, 6);
+        root.addView(islandRow, islandLp);
         islandBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 int v = p + 48;
@@ -518,7 +740,7 @@ public class SettingsUI extends Activity {
         LinearLayout alphaRow = new LinearLayout(this);
         alphaRow.setOrientation(LinearLayout.HORIZONTAL);
         alphaRow.setGravity(Gravity.CENTER_VERTICAL);
-        alphaRow.setBackgroundColor(C_CARD);
+        alphaRow.setBackground(Md3.card(this, pal));
         alphaRow.setPadding(12 * dp1, 7 * dp1, 12 * dp1, 7 * dp1);
         TextView alphaLb = new TextView(this);
         alphaLb.setText("透明度");
@@ -529,13 +751,17 @@ public class SettingsUI extends Activity {
         alphaVal.setTextColor(C_SUB);
         alphaVal.setTextSize(14);
         SeekBar alphaBar = new SeekBar(this);
+        Md3.tintSeek(alphaBar, pal);
         alphaBar.setMax(80);                 // progress*0.01 + 0.20 = alpha，范围 0.20~1.00
         alphaBar.setProgress(Math.round((curA - 0.2f) * 100f));
         alphaRow.addView(alphaLb);
         alphaRow.addView(alphaBar, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         alphaRow.addView(alphaVal);
-        root.addView(alphaRow);
+        LinearLayout.LayoutParams alphaLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alphaLp.bottomMargin = Md3.dp(this, 6);
+        root.addView(alphaRow, alphaLp);
         alphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 float a = 0.2f + p * 0.01f;
@@ -884,9 +1110,10 @@ public class SettingsUI extends Activity {
         b.setTextSize(14);
         b.setText(cur == null || cur.length() == 0
                 ? name + "：默认" : name + "：" + cur);
-        b.setTextColor(0xFF000000);
-        b.setBackgroundColor(cur == null || cur.length() == 0
-                ? C_BTN : parseColorSafe(cur, C_BTN));
+        b.setTextColor(C_TEXT);
+        // 色块本身要显示所选颜色，故只加 M3 圆角、不套 tonal 按钮背景
+        b.setBackground(Md3.shape(cur == null || cur.length() == 0
+                ? C_BTN : parseColorSafe(cur, C_BTN), Md3.dp(this, 12), 0, 0));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 4 * dp1, 0, 0);

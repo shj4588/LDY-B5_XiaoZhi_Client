@@ -128,13 +128,16 @@ public final class VolBarOverlay {
             int type = Build.VERSION.SDK_INT >= 26
                     ? TYPE_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
 
+            // v0.5.0：M3 配色 —— surfaceContainerHigh 卡片、primary 进度、onSurface 图标
+            Md3.Palette p = Md3.of(ctx);
+
             // 整体卡片（圆角半透明深色背景，确保包住全部内容）
             LinearLayout root = new LinearLayout(ctx);
             root.setOrientation(LinearLayout.VERTICAL);
             root.setGravity(Gravity.CENTER_HORIZONTAL);
             root.setPadding(dp(14), dp(16), dp(14), dp(16));
             GradientDrawable card = new GradientDrawable();
-            card.setColor(0xCC000000);
+            card.setColor(Md3.alpha(p.surfaceContainerHigh, 0xE8));
             card.setCornerRadius(dp(18));
             root.setBackground(card);
 
@@ -151,14 +154,14 @@ public final class VolBarOverlay {
             tlp.topMargin = dp(12);
             track.setLayoutParams(tlp);
             GradientDrawable trackBg = new GradientDrawable();
-            trackBg.setColor(0x55FFFFFF);
+            trackBg.setColor(Md3.alpha(p.onSurface, 0x38));
             trackBg.setCornerRadius(dp(6));
             track.setBackground(trackBg);
 
             // 填充（底部对齐，高度按音量比例）
             fill = new View(ctx);
             GradientDrawable fillBg = new GradientDrawable();
-            fillBg.setColor(0xFFFFFFFF);
+            fillBg.setColor(p.primary);
             fillBg.setCornerRadius(dp(6));
             fill.setBackground(fillBg);
             FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(dp(12), 0);
@@ -190,9 +193,14 @@ public final class VolBarOverlay {
     private static class VolIconView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private boolean mute;
+        private final int iconColor;
+        private final int errorColor;
 
         VolIconView(Context c) {
             super(c);
+            Md3.Palette pal = Md3.of(c);
+            iconColor = pal.onSurface;
+            errorColor = pal.error;
         }
 
         void setMute(boolean m) {
@@ -211,8 +219,8 @@ public final class VolBarOverlay {
             p.reset();
             p.setAntiAlias(true);
 
-            // 白色喇叭：音箱矩形 + 朝右声波三角
-            p.setColor(0xFFFFFFFF);
+            // 喇叭图标：M3 onSurface，静音斜杠用 error
+            p.setColor(iconColor);
             p.setStyle(Paint.Style.FILL);
             float bx = cx - 11 * s, bw = 8 * s;
             float by = cy - 6 * s, bh = 12 * s;
@@ -226,8 +234,8 @@ public final class VolBarOverlay {
             cv.drawPath(horn, p);
 
             if (mute) {
-                // 静音斜杠（红）
-                p.setColor(0xFFFF4444);
+                // 静音斜杠（M3 error）
+                p.setColor(errorColor);
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(3.2f * s);
                 p.setStrokeCap(Paint.Cap.ROUND);

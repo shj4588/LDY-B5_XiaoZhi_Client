@@ -469,7 +469,11 @@ public final class OtaClient {
             r.close();
             if (s == null) return null;
             s = s.trim().toLowerCase();
-            if (s.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}") && !s.equals("00:00:00:00:00:00")) {
+            // v0.4.8：Android 6+ 的 02:00:00:00:00:00 也是占位 MAC，不是真实硬件地址，
+            // 不能拿它当 Device-Id（多台设备会撞成同一个身份）。
+            if (s.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+                    && !s.equals("00:00:00:00:00:00")
+                    && !s.equals("02:00:00:00:00:00")) {
                 return s;
             }
         } catch (Throwable ignored) {

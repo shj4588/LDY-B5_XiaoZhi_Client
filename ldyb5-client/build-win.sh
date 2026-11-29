@@ -13,7 +13,7 @@ REL_NAME="${2:-}"
 REL_CODE="${3:-}"
 B=build/wbuild
 WT=build/wintools
-WJ="${JDK17_BIN:-C:/Users/shaoh/WorkBuddy/R1/janus/dl/jdk-17.0.20.1+1/bin}"
+WJ="C:/Users/shaoh/WorkBuddy/R1/janus/dl/jdk-17.0.20.1+1/bin"
 AJ="$WT/android.jar"
 
 # 旧构建目录移走而非删除（沙箱 bulk-delete 保护 + 避免 stale class 混入）
@@ -69,7 +69,7 @@ echo "=== [3/5] d8 ==="
 
 echo "=== [4/5] 合入 dex+so ==="
 cp $B/base.apk $B/unsigned.apk
-"${PYTHON_EXE:-C:/Users/shaoh/.workbuddy/binaries/python/versions/3.13.12/python.exe}" - "$B/unsigned.apk" "$B" <<'PYEOF'
+"C:/Users/shaoh/.workbuddy/binaries/python/versions/3.13.12/python.exe" - "$B/unsigned.apk" "$B" <<'PYEOF'
 import sys, os, zipfile
 apk, b = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(apk, "a", zipfile.ZIP_DEFLATED) as z:
