@@ -330,3 +330,8 @@ WJ="${JDK17_BIN:-默认路径}"
 - 保留版权与许可声明再分发即可。
 
 > 随发布包附带的桌宠示例素材另有各自授权：大肥鱼（dsh-pet）为 **CC BY-NC-SA 4.0**、香企鹅（oc-claw）与 AI 桌宠（aboutme-pets）遵循其原始项目声明，均不含商业授权，使用时请保留出处。
+
+### 小智上游与第三方组件
+
+- 本客户端是小智协议的**独立实现**（不含上游代码）：小智原项目 [78/xiaozhi-esp32](https://github.com/78/xiaozhi-esp32) 为 **MIT**，自建服务端 [xinnan-tech/xiaozhi-esp32-server](https://github.com/xinnan-tech/xiaozhi-esp32-server) 及 `mcp-endpoint-server` 均为 **MIT**，两者与本仓库是独立程序、各按自身许可。
+- APK 打包的依赖库（OkHttp / Okio / Kotlin / Guava / Media3 / sherpa-onnx = Apache-2.0，JSON-java = JSON License）与上游声明全文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。**分发自己构建的 APK 时请一并附带该文件**。
